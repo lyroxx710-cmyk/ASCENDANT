@@ -23,7 +23,8 @@ param(
     [Parameter(Mandatory)][string]$In,
     [Parameter(Mandatory)][string]$Out,
     [int]$Key = 0,
-    [switch]$KeepComments
+    [switch]$KeepComments,
+    [switch]$Wrap
 )
 
 $ErrorActionPreference = 'Stop'
@@ -185,5 +186,29 @@ Write-Host ("  strings   {0} encrypted" -f $result.Encrypted)
 Write-Host ("  comments  {0} stripped" -f $result.Comments)
 Write-Host ("  syntax    {0}" -f $check)
 Write-Host ''
+
+# Whole-file wrap: the result of the two stages above is XORed byte by byte and
+# written as decimal escapes, so no identifier, keyword or string survives in
+# the file. A tiny loader decodes it and hands it to loadstring.
+if ($Wrap) {
+    $inner = [IO.File]::ReadAllBytes($Out)
+    $wrapKey = Get-Random -Minimum 1 -Maximum 256
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($b in $inner) {
+        [void]$sb.Append('\' + (($b -bxor $wrapKey)).ToString('000'))
+    }
+    $loader = @"
+-- wrapped $stamp | key $wrapKey
+local K=$wrapKey
+local B="$($sb.ToString())"
+local t={}
+for i=1,#B do t[i]=string.char(bit32.bxor(string.byte(B,i),K)) end
+local f,err=loadstring(table.concat(t))
+if not f then error("decode failed: "..tostring(err),0) end
+f()
+"@
+    [IO.File]::WriteAllText($Out, $loader, (New-Object Text.UTF8Encoding $false))
+    Write-Host ("  wrapped   {0:N0} bytes -> {1:N0} bytes (key {2})" -f $inner.Length, (Get-Item -LiteralPath $Out).Length, $wrapKey)
+}
 
 if ($check -eq 'COMPILE FAILED') { exit 1 }
