@@ -10,7 +10,7 @@
 -- getcustomasset the grid still works, showing the skin's initial instead of
 -- its picture.
 
-local VERSION   = "3.0.0"
+local VERSION   = "3.0.1"
 local FILE      = "rivals_config.lua"
 local BACKUP    = "rivals_config.backup.lua"
 local SETTINGS  = "ascendant_settings.txt"
