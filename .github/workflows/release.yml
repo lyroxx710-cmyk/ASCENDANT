@@ -1,0 +1,49 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: obfuscate
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          ./tools/obfuscate.ps1 -In src/PRISM.lua -Out "releases/$tag/PRISM.lua"
+
+      - name: manifest
+        shell: pwsh
+        run: |
+          $tag  = "${{ github.ref_name }}"
+          $file = "releases/$tag/PRISM.lua"
+          if (-not (Test-Path $file)) { throw "build output missing: $file" }
+          $bytes = [IO.File]::ReadAllBytes($file)
+          $sha   = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          $man = [ordered]@{
+            version = $tag.TrimStart('v')
+            path    = $file
+            bytes   = $bytes.Length
+            sha256  = $sha
+          } | ConvertTo-Json
+          [IO.File]::WriteAllText("releases/manifest.json", $man)
+          Get-Content "releases/manifest.json"
+
+      - name: commit
+        run: |
+          git config user.name  "release-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add releases
+          git commit -m "build ${{ github.ref_name }}" || echo "nothing to commit"
+          git push
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: releases/${{ github.ref_name }}/PRISM.lua
