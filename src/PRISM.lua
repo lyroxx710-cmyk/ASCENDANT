@@ -1,5 +1,5 @@
--- RIVALS merged -- one window, one config, one pinned engine loader
--- merged-3
+-- PRISM -- RIVALS cosmetics window, one config, one pinned engine loader
+-- 1.0.0
 --
 -- Takes from PRISM v5.17.3: verified writes (backup -> write -> readback ->
 -- rollback), strict value validation, staged pick queue.
@@ -9,14 +9,14 @@
 -- Leaves out on purpose: Device spoof, writeLuaString sound preview,
 -- avatar 3D apply.
 
-local VERSION   = "merged-3"
+local VERSION   = "1.0.0"
 local FILE      = "rivals_config.lua"
 local BACKUP    = "rivals_config.backup.lua"
-local SETTINGS  = "rivals_merged_settings.txt"
-local HISTORY   = "rivals_merged_history.txt"
-local CRUMB     = "rivals_merged_crash.txt"
-local PINFILE   = "rivals_merged_engine_pin.txt"
-local LOADOUT   = "rivals_merged_loadout_"
+local SETTINGS  = "prism_settings.txt"
+local HISTORY   = "prism_history.txt"
+local CRUMB     = "prism_crash.txt"
+local PINFILE   = "prism_engine_pin.txt"
+local LOADOUT   = "prism_loadout_"
 local LOADOUTS  = 5
 local HISTORY_N = 10
 local HSEP      = "--@@ "
@@ -71,11 +71,11 @@ local function gameId()
     return ok and id or nil
 end
 
-if type(_G.__RIVALS_MERGED) == "table" and type(_G.__RIVALS_MERGED.stop) == "function" then
-    pcall(_G.__RIVALS_MERGED.stop)
+if type(_G.__PRISM) == "table" and type(_G.__PRISM.stop) == "function" then
+    pcall(_G.__PRISM.stop)
 end
 local TOKEN = {}
-_G.__RIVALS_MERGED_TOKEN = TOKEN
+_G.__PRISM_TOKEN = TOKEN
 
 -- ---------------------------------------------------------------------------
 -- 1. colour
@@ -1730,8 +1730,7 @@ local function drawWindow()
 
     rect(x - 1, y - 1, w + 2, h + 2, COL.line, 0, 11)
     rect(x, y, w, h, COL.bg, 1, 10)
-    text("Rivals", x + 16, y + 10, COL.text, 16, 6, true)
-    text("merged", x + 16 + TITLE, y + 10, COL.accent, 16, 6, true)
+    text("PRISM", x + 16, y + 10, COL.accent, 16, 6, true)
     if button(x + w - 34, y + 8, 24, 22, "x") then OPEN = false end
     rect(x, y + 34, w, 1, COL.line, 2)
 
@@ -1795,7 +1794,7 @@ local function stop()
     if M.conn then pcall(function() M.conn:Disconnect() end) end
     pcall(wipe)
     if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
-    if _G.__RIVALS_MERGED_TOKEN == TOKEN then _G.__RIVALS_MERGED_TOKEN = nil end
+    if _G.__PRISM_TOKEN == TOKEN then _G.__PRISM_TOKEN = nil end
 end
 
 local function frame()
@@ -1842,14 +1841,14 @@ end
 
 local function autoLoop()
     local candidate, since
-    while ALIVE and _G.__RIVALS_MERGED_TOKEN == TOKEN do
+    while ALIVE and _G.__PRISM_TOKEN == TOKEN do
         if Cfg.autoapply and not Busy.on and not upstreamBusy() then
             local ctx = applyContext()
             local key = ctx and ctx.key
             if key ~= candidate then candidate, since = key, tick() end
-            if key and tick() - (since or tick()) > 2 and _G.__RivalsMergedAuto ~= key then
+            if key and tick() - (since or tick()) > 2 and _G.__PrismAuto ~= key then
                 if autoReady() then
-                    _G.__RivalsMergedAuto = key
+                    _G.__PrismAuto = key
                     local crashed = crashedStep()
                     if crashed and not Cfg.safe then
                         Cfg.safe = true
@@ -1857,7 +1856,7 @@ local function autoLoop()
                         setStatus(false, "Last run stopped at \"%s\" - this one is skins only", crashed:sub(1, 48))
                     end
                     task.spawn(function()
-                        if not applyConfig(false) then _G.__RivalsMergedAuto = nil end
+                        if not applyConfig(false) then _G.__PrismAuto = nil end
                     end)
                 end
             end
@@ -1867,10 +1866,10 @@ local function autoLoop()
 end
 
 task.spawn(function()
-    while ALIVE and _G.__RIVALS_MERGED_TOKEN == TOKEN do
+    while ALIVE and _G.__PRISM_TOKEN == TOKEN do
         local id = gameId()
         if id and id ~= RIVALS_ID then
-            print("[Rivals merged] Not RIVALS - window stays off")
+            print("[PRISM] Not RIVALS - window stays off")
             break
         end
         if S.unload then break end
@@ -1880,7 +1879,7 @@ task.spawn(function()
             if msg ~= S.lastErr then
                 S.lastErr = msg
                 setStatus(false, "UI: %s", msg:sub(1, 130))
-                print("[Rivals merged] UI: " .. msg)
+                print("[PRISM] UI: " .. msg)
             end
         end
         task.wait()
@@ -1896,7 +1895,7 @@ pcall(loadSettings)
 pcall(loadConfig)
 applyAccent(Cfg.accent)
 
-_G.__RIVALS_MERGED = {
+_G.__PRISM = {
     stop = stop,
     state = S,
     config = FILE,
@@ -1915,6 +1914,6 @@ loadCatalog()
 autoLoop()
 
 if type(notify) == "function" then
-    pcall(notify, "loaded - " .. keyName(Cfg.toggle) .. " opens the window", "Rivals merged", 5)
+    pcall(notify, "loaded - " .. keyName(Cfg.toggle) .. " opens the window", "PRISM", 5)
 end
-print("[Rivals merged " .. VERSION .. "] ready - " .. keyName(Cfg.toggle) .. " toggles the window")
+print("[PRISM " .. VERSION .. "] ready - " .. keyName(Cfg.toggle) .. " toggles the window")
