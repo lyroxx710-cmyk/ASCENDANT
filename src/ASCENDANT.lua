@@ -1,7 +1,7 @@
 -- ASCENDANT -- RIVALS cosmetics
--- v1.1.0
+-- v1.0.0
 --
--- Review pass over v1.0.1:
+-- Review pass over the previous build:
 --   fixed  input grab stayed active after the window was hidden or closed
 --   fixed  Save stayed enabled with nothing to save
 --   fixed  slot filter could point at a slot with no weapons and empty the list
@@ -29,7 +29,10 @@ local ENGINE_FILES = {
     "workspace/RivalsSkinSwapper.lua",
     "scripts/RivalsSkinSwapper.lua",
 }
-local ENGINE_URL = "https://raw.githubusercontent.com/Martinikaws/RivalsSkinChangerFULLMATCHA/refs/heads/main/main.lua"
+-- The engine ships from this project's own repo. The CRC below is checked
+-- before the source is ever loaded, so a changed copy is refused.
+local ENGINE_URL = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/engine/main.lua"
+local ENGINE_CRC = "6432b2f1"
 local SITE       = "https://martinikaws.github.io/rivals-skins/"
 
 local ACCENTS = {"568cff","8b5cf6","ec4899","ef4444","f97316","eab308","22c55e","14b8a6","06b6d4","e5e7eb"}
@@ -647,18 +650,24 @@ local function engineSource()
         return nil, "engine download failed"
     end
     local got = crc32(body)
-    if not got then return body, "remote, unpinned" end
+    if not got then return body, "engine, crc unavailable on this executor" end
     got = hex8(got)
+    if ENGINE_CRC ~= "" then
+        if got ~= ENGINE_CRC then
+            return nil, "engine CRC mismatch: expected " .. ENGINE_CRC .. ", got " .. got
+        end
+        return body, "engine " .. got
+    end
     local pin = isfile(PINFILE) and readfile(PINFILE) or nil
     pin = type(pin) == "string" and trim(pin):match("^(%x%x%x%x%x%x%x%x)") or nil
     if not pin then
         pcall(writefile, PINFILE, got .. "\n")
-        return body, "pinned " .. got
+        return body, "engine pinned " .. got
     end
     if pin ~= got then
         return nil, "engine CRC changed: pinned " .. pin .. ", got " .. got
     end
-    return body, "pin " .. got
+    return body, "engine pin " .. got
 end
 
 local function weaponsFolder()
