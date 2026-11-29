@@ -1,4 +1,4 @@
--- PRISM -- RIVALS cosmetics
+-- ASCENDANT -- RIVALS cosmetics
 -- v1.1.0
 --
 -- Review pass over v1.0.1:
@@ -10,15 +10,15 @@
 --   removed dead flags (S.unload, FADE, unused drawWindow parameter)
 --   rebuilt the presentation layer: sidebar, type scale, real shadow, hairlines
 
-local VERSION   = "1.1.0"
+local VERSION   = "1.0.0"
 local FILE      = "rivals_config.lua"
 local BACKUP    = "rivals_config.backup.lua"
-local SETTINGS  = "prism_settings.txt"
-local HISTORY   = "prism_history.txt"
-local CRUMB     = "prism_crash.txt"
-local PINFILE   = "prism_engine_pin.txt"
-local LOADOUT   = "prism_loadout_"
-local CACHEDIR  = "prism_cache"
+local SETTINGS  = "ascendant_settings.txt"
+local HISTORY   = "ascendant_history.txt"
+local CRUMB     = "ascendant_crash.txt"
+local PINFILE   = "ascendant_engine_pin.txt"
+local LOADOUT   = "ascendant_loadout_"
+local CACHEDIR  = "ascendant_cache"
 local LOADOUTS  = 5
 local HISTORY_N = 10
 local HSEP      = "--@@ "
@@ -81,11 +81,11 @@ local function gameId()
     return ok and id or nil
 end
 
-if type(_G.__PRISM) == "table" and type(_G.__PRISM.stop) == "function" then
-    pcall(_G.__PRISM.stop)
+if type(_G.__ASCENDANT) == "table" and type(_G.__ASCENDANT.stop) == "function" then
+    pcall(_G.__ASCENDANT.stop)
 end
 local TOKEN = {}
-_G.__PRISM_TOKEN = TOKEN
+_G.__ASCENDANT_TOKEN = TOKEN
 
 -- ---------------------------------------------------------------------------
 -- colour
@@ -855,7 +855,7 @@ local function imgRequest(src)
         IMG.running = true
         pcall(makefolder, CACHEDIR)
         task.spawn(function()
-            while #IMG.queue > 0 and _G.__PRISM_TOKEN == TOKEN do
+            while #IMG.queue > 0 and _G.__ASCENDANT_TOKEN == TOKEN do
                 local s = table.remove(IMG.queue)
                 local ok, body = pcall(imgLoad, s)
                 IMG.data[s] = ok and body or nil
@@ -1977,8 +1977,8 @@ local function drawShell()
     -- title bar
     local accentDot = T.accent
     rect(x + 18, y + 19, 8, 8, accentDot, 6, 4)
-    text("PRISM", x + 32, y + 15, T.text, 14, 6, true)
-    text("v" .. VERSION, x + 32 + measure("PRISM", 14, true) + 10, y + 18, T.faint, 10, 6)
+    text("ASCENDANT", x + 32, y + 15, T.text, 14, 6, true)
+    text("v" .. VERSION, x + 32 + measure("ASCENDANT", 14, true) + 10, y + 18, T.faint, 10, 6)
     drawClose(x + w - 42, y + 14)
     line(x, y + TITLE_H, x + w, y + TITLE_H, T.hair, 3, 1, 1)
 
@@ -2075,8 +2075,8 @@ local function stop()
     pcall(wipe)
     releaseGrab()
     if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
-    if _G.__PRISM_TOKEN == TOKEN then _G.__PRISM_TOKEN = nil end
-    print("[PRISM] unloaded")
+    if _G.__ASCENDANT_TOKEN == TOKEN then _G.__ASCENDANT_TOKEN = nil end
+    print("[ASCENDANT] unloaded")
 end
 
 local function frame()
@@ -2141,14 +2141,14 @@ end
 
 local function autoLoop()
     local candidate, since
-    while ALIVE and _G.__PRISM_TOKEN == TOKEN do
+    while ALIVE and _G.__ASCENDANT_TOKEN == TOKEN do
         if Cfg.autoapply and not Busy.on and not S.closeRequested and not upstreamBusy() then
             local ctx = applyContext()
             local key = ctx and ctx.key
             if key ~= candidate then candidate, since = key, tick() end
-            if key and tick() - (since or tick()) > 2 and _G.__PrismAuto ~= key then
+            if key and tick() - (since or tick()) > 2 and _G.__AscendantAuto ~= key then
                 if autoReady() then
-                    _G.__PrismAuto = key
+                    _G.__AscendantAuto = key
                     local crashed = crashedStep()
                     if crashed and not Cfg.safe then
                         Cfg.safe = true
@@ -2157,7 +2157,7 @@ local function autoLoop()
                     end
                     task.spawn(function()
                         if ALIVE then
-                            if not applyConfig(false) then _G.__PrismAuto = nil end
+                            if not applyConfig(false) then _G.__AscendantAuto = nil end
                         end
                     end)
                 end
@@ -2168,10 +2168,10 @@ local function autoLoop()
 end
 
 task.spawn(function()
-    while ALIVE and _G.__PRISM_TOKEN == TOKEN do
+    while ALIVE and _G.__ASCENDANT_TOKEN == TOKEN do
         local id = gameId()
         if id and id ~= RIVALS_ID then
-            print("[PRISM] Not RIVALS - window stays off")
+            print("[ASCENDANT] Not RIVALS - window stays off")
             break
         end
         local ok, err = pcall(frame)
@@ -2180,7 +2180,7 @@ task.spawn(function()
             if msg ~= S.lastErr then
                 S.lastErr = msg
                 setStatus(false, "UI: %s", msg:sub(1, 130))
-                print("[PRISM] UI: " .. msg)
+                print("[ASCENDANT] UI: " .. msg)
             end
         end
         if not ALIVE then break end
@@ -2197,7 +2197,7 @@ pcall(loadSettings)
 pcall(loadConfig)
 applyAccent(Cfg.accent)
 
-_G.__PRISM = {
+_G.__ASCENDANT = {
     stop = stop,
     state = S,
     config = FILE,
@@ -2215,4 +2215,4 @@ setStatus(true, "Ready - %d config lines", #S.lines)
 loadCatalog()
 autoLoop()
 
-print("[PRISM " .. VERSION .. "] ready - " .. keyName(Cfg.toggle) .. " toggles the window")
+print("[ASCENDANT " .. VERSION .. "] ready - " .. keyName(Cfg.toggle) .. " toggles the window")

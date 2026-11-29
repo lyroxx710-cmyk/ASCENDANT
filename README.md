@@ -1,50 +1,28 @@
-# PRISM-RIVALS
+# ASCENDANT
 
-Drawn cosmetics window for RIVALS. Writes `rivals_config.lua`, stages picks,
-and runs the skin changer engine with a pinned CRC.
+Cosmetics window for Roblox shooters. First module: RIVALS.
+
+Writes `rivals_config.lua`, stages picks, and runs the game's changer engine
+with a CRC pin. Client-side only — nobody else sees the result.
 
 ## Layout
 
 ```
-src/PRISM.lua                  clean source, edit this
+src/ASCENDANT.lua              clean source
 tools/obfuscate.ps1            build: string encryption + comment strip
-releases/manifest.json         written by the workflow
-releases/<tag>/PRISM.lua       generated, never edit by hand
-.github/workflows/release.yml  build on tag
+releases/manifest.json         version, size, sha256
+releases/v<x.y.z>/             generated, never edit by hand
 ```
 
-## Publish a version
+## Publish
 
 ```bash
-git tag v5.17.1
-git push origin v5.17.1
+git tag v1.0.0
+git push origin v1.0.0
 ```
-
-The workflow obfuscates, writes `releases/v5.17.1/PRISM.lua`, updates
-`releases/manifest.json`, commits, and attaches the file to a release.
 
 ## Load
 
 ```lua
-local BASE = "https://raw.githubusercontent.com/lyroxx710-cmyk/PRISM-RIVALS/main/"
+loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/latest/ASCENDANT.lua"))()
 ```
-
-Then use the manifest loader from `docs` / the release notes.
-
-## Build locally
-
-```powershell
-.\tools\obfuscate.ps1 -In src\PRISM.lua -Out releases\v5.17.1\PRISM.lua
-```
-
-Requires PowerShell 7. `luau`, `lua` or `luajit` on PATH enables the syntax
-check.
-
-## What obfuscation does and does not do
-
-It encrypts every short string literal so URLs, global names and config section
-names do not appear in the published file. It does not touch code structure:
-function names, control flow and local variable names remain visible.
-
-That is tier 1. A VM obfuscator (Moonsec, Luraph) is the only thing that
-resists `getscriptclosure` on the returned chunk.
