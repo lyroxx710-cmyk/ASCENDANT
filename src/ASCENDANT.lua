@@ -1,28 +1,30 @@
 -- ASCENDANT -- RIVALS cosmetics
--- v2.0.0
+-- v3.0.0
 --
--- Chrome drawn by Orvion (Instance-based, so the window is real UI: UICorner,
--- UIStroke, UIGradient, tweened). The skin picker is our own ScreenGui,
--- because no library ships a grid of thumbnails, and a skin changer without
--- pictures is a list of names.
+-- Chrome by Fluent-modded (StyearX), vendored at ui/fluent.lua in this repo.
+-- The window, tabs, sections, toggles, dropdowns, colour pickers and toasts are
+-- the library's. The skin browser is ours: no library ships a grid of pictures,
+-- and a skin changer without pictures is a list of names.
 --
--- Requires an executor that can run Orvion: Instance.new, gethui, and
--- getcustomasset for the thumbnails. Without getcustomasset the grid still
--- works, showing the skin's initial instead of its picture.
+-- Needs an executor with Instance.new, gethui and getcustomasset. Without
+-- getcustomasset the grid still works, showing the skin's initial instead of
+-- its picture.
 
-local VERSION   = "2.0.0"
+local VERSION   = "3.0.0"
 local FILE      = "rivals_config.lua"
 local BACKUP    = "rivals_config.backup.lua"
 local SETTINGS  = "ascendant_settings.txt"
 local HISTORY   = "ascendant_history.txt"
 local CRUMB     = "ascendant_crash.txt"
-local PINFILE   = "ascendant_engine_pin.txt"
 local IMGDIR    = "ascendant_img"
 local RIVALS_ID = 6035872082
 
-local UI_URLS = {
-    "https://raw.githubusercontent.com/KnullXDgt/Orvion-UI-Library/main/source.luau",
-    "https://raw.githubusercontent.com/KnullXDgt/Orvion-UI-Library/main/main.lua",
+-- Pinned to this repo. PRISM-RIVALS is the pre-rename name of the same repo and
+-- stays in the list so a half-finished rename never breaks installs.
+local REPO      = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
+local UI_URLS   = {
+    REPO .. "ui/fluent.lua",
+    "https://raw.githubusercontent.com/lyroxx710-cmyk/PRISM-RIVALS/main/ui/fluent.lua",
 }
 
 local ENGINE_FILES = {
@@ -31,7 +33,7 @@ local ENGINE_FILES = {
     "scripts/RivalsSkinSwapper.lua",
 }
 local ENGINE_URLS = {
-    "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/engine/main.lua",
+    REPO .. "engine/main.lua",
     "https://raw.githubusercontent.com/lyroxx710-cmyk/PRISM-RIVALS/main/engine/main.lua",
 }
 local ENGINE_CRC = "6432b2f1"
@@ -129,11 +131,16 @@ local function log(fmt, ...)
     if #S.log > 200 then table.remove(S.log, 1) end
 end
 
+-- Set once the window exists; kept as an upvalue so setStatus can reach it
+-- without dragging the palette declaration this far up the file.
+local onStatus
+
 local function setStatus(ok, fmt, ...)
     local good, msg = pcall(string.format, fmt, ...)
     if not good then msg = tostring(fmt) end
     S.ok, S.status = ok and true or false, tostring(msg)
     log("%s", S.status)
+    if onStatus then pcall(onStatus, S.ok, S.status) end
 end
 
 local history_push
@@ -232,13 +239,19 @@ local function setSwap(weapon, owned, target)
     retext()
 end
 
+-- What the engine actually cannot do is render one model for two different
+-- lines: whichever line it reads last wins, silently. Targets are that scarce
+-- side. "weapon = skin" produces skin; "weapon | owned > target" produces
+-- target, and its owned side is an *input* -- it is allowed to be the very skin
+-- another line produces, which is how you equip a skin and swap it at once.
 local function clashes()
     local out, sec, seen = {}, "skins", {}
-    local function claim(kind, a, b)
-        if seen[kind .. a] or seen[kind .. b] then
-            out[#out + 1] = a .. " -> " .. b
+    local function claim(target)
+        local key = "m:" .. tostring(target)
+        if seen[key] then
+            out[#out + 1] = tostring(target)
         else
-            seen[kind .. a], seen[kind .. b] = true, true
+            seen[key] = true
         end
     end
     for _, l in ipairs(S.lines) do
@@ -248,19 +261,19 @@ local function clashes()
         elseif sec == "skins" then
             local w, o, t = swapline(l)
             if w then
-                claim("m:", o, t)
+                claim(t)
             else
                 local k, v = kv(l)
                 if k and v then
                     local low = v:lower()
-                    if low ~= "default" and low ~= "standard" then claim("m:", k, v) end
+                    if low ~= "default" and low ~= "standard" then claim(v) end
                 end
             end
         elseif sec == "finishers" or sec == "charms" then
             local k, v = kv(l)
             if k and v then
                 local model = (sec == "charms") and (v:match("^(Season %d+)%s") or v) or v
-                claim(sec, k, model)
+                claim(model)
             end
         end
     end
@@ -270,7 +283,7 @@ end
 local function clashMsg()
     local c = clashes()
     if #c == 0 then return nil end
-    return "Same look on two lines, the engine skips them: " .. table.concat(c, ", ")
+    return "Two lines render the same model, the engine keeps one: " .. table.concat(c, ", ")
 end
 
 local function guarded(change, what)
@@ -291,7 +304,12 @@ local function saveConfig()
         setStatus(false, "Reload the config before saving")
         return false
     end
-    local cur = isfile(FILE) and readfile(FILE) or nil
+    -- A missing file and an empty file are the same thing here: both mean this
+    -- is a first run, and S.base is "" for both. Comparing nil against "" would
+    -- refuse to ever write the first config.
+    local cur
+    if isfile(FILE) then cur = readfile(FILE) end
+    if type(cur) ~= "string" then cur = "" end
     if cur ~= S.base then
         setStatus(false, "Config changed outside this window - reload first")
         return false
@@ -301,7 +319,7 @@ local function saveConfig()
         S.clean, S.dirty = body, false
         return true
     end
-    if type(cur) == "string" then
+    if cur ~= "" then
         if not pcall(writefile, BACKUP, cur) or readfile(BACKUP) ~= cur then
             setStatus(false, "Backup failed - nothing written")
             return false
@@ -309,7 +327,7 @@ local function saveConfig()
         history_push(cur)
     end
     if not pcall(writefile, FILE, body) or readfile(FILE) ~= body then
-        if type(cur) == "string" then pcall(writefile, FILE, cur) end
+        if cur ~= "" then pcall(writefile, FILE, cur) end
         setStatus(false, "Write did not verify - rolled back")
         return false
     end
@@ -364,6 +382,7 @@ end
 local Cfg = {
     toggle = 0xA1, autoapply = true, safe = false,
     strictEngine = false, notify = true, images = true,
+    theme = "Deep Ocean",
 }
 
 local function loadSettings()
@@ -377,14 +396,17 @@ local function loadSettings()
     Cfg.strictEngine = body:match("strictengine%s*=%s*1") == "1"
     Cfg.notify       = body:match("notify%s*=%s*0") ~= "0"
     Cfg.images       = body:match("images%s*=%s*0") ~= "0"
+    local th = body:match("theme%s*=%s*([^\r\n]+)")
+    if th and trim(th) ~= "" then Cfg.theme = trim(th) end
     return true
 end
 
 local function saveSettings()
     pcall(writefile, SETTINGS, string.format(
-        "toggle=%d\nautoapply=%d\nsafe=%d\nstrictengine=%d\nnotify=%d\nimages=%d\n",
+        "toggle=%d\nautoapply=%d\nsafe=%d\nstrictengine=%d\nnotify=%d\nimages=%d\ntheme=%s\n",
         Cfg.toggle, Cfg.autoapply and 1 or 0, Cfg.safe and 1 or 0,
-        Cfg.strictEngine and 1 or 0, Cfg.notify and 1 or 0, Cfg.images and 1 or 0))
+        Cfg.strictEngine and 1 or 0, Cfg.notify and 1 or 0, Cfg.images and 1 or 0,
+        tostring(Cfg.theme):gsub("[\r\n]", " ")))
 end
 
 -- ---------------------------------------------------------------------------
@@ -698,22 +720,26 @@ local function thumbFor(src)
 end
 
 -- ---------------------------------------------------------------------------
--- look
+-- look -- the browser is a separate ScreenGui over the Fluent window, so it
+-- carries its own neutrals instead of borrowing the active theme. Same greys
+-- under every theme, and no dependency on internals the library may move.
 -- ---------------------------------------------------------------------------
 
 local P = {
-    bg      = Color3.fromRGB(12, 13, 17),
-    panel   = Color3.fromRGB(20, 22, 28),
-    card    = Color3.fromRGB(27, 30, 38),
-    hover   = Color3.fromRGB(36, 40, 51),
-    line    = Color3.fromRGB(42, 47, 58),
-    text    = Color3.fromRGB(236, 239, 245),
-    dim     = Color3.fromRGB(148, 156, 174),
-    faint   = Color3.fromRGB(94, 102, 122),
-    accent  = Color3.fromRGB(108, 156, 255),
-    good    = Color3.fromRGB(80, 214, 130),
-    bad     = Color3.fromRGB(244, 108, 108),
+    bg      = Color3.fromRGB(11, 12, 16),
+    panel   = Color3.fromRGB(18, 19, 24),
+    card    = Color3.fromRGB(25, 27, 33),
+    hover   = Color3.fromRGB(34, 37, 45),
+    line    = Color3.fromRGB(44, 48, 58),
+    text    = Color3.fromRGB(240, 242, 248),
+    dim     = Color3.fromRGB(154, 161, 178),
+    faint   = Color3.fromRGB(96, 104, 122),
+    accent  = Color3.fromRGB(120, 170, 255),
+    good    = Color3.fromRGB(86, 218, 138),
+    bad     = Color3.fromRGB(246, 112, 112),
+    warn    = Color3.fromRGB(250, 200, 72),
 }
+
 local function setp(obj, prop, value)
     if value == nil then return end
     pcall(function() obj[prop] = value end)
@@ -755,23 +781,30 @@ local function padding(parent, n)
     p.Parent = parent
     return p
 end
-local function label(parent, txt, size, color, bold, x, y)
-    local l = Instance.new("TextLabel")
-    l.BackgroundTransparency = 1
-    l.Font = bold and FONTB or FONT
-    l.Text = txt
-    l.TextSize = size or 13
-    l.TextColor3 = color or P.text
-    setp(l, "TextXAlignment", Enum and Enum.TextXAlignment and Enum.TextXAlignment.Left)
-    setp(l, "TextYAlignment", Enum and Enum.TextYAlignment and Enum.TextYAlignment.Center)
-    l.Size = UDim2.new(1, -(x or 0), 0, y or 18)
-    setp(l, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
-    l.Parent = parent
-    return l
+
+-- Rarity tint by substring, because the catalog spells them inconsistently and
+-- a table of exact names would silently miss half of them.
+local RARITY_TINT = {
+    {"godly",     Color3.fromRGB(255, 126,  60)},
+    {"exotic",    Color3.fromRGB( 80, 228, 228)},
+    {"mythic",    Color3.fromRGB(255,  96, 152)},
+    {"legend",    Color3.fromRGB(255, 192,  72)},
+    {"epic",      Color3.fromRGB(178, 112, 255)},
+    {"rare",      Color3.fromRGB( 96, 152, 255)},
+    {"uncommon",  Color3.fromRGB( 92, 202, 124)},
+    {"limited",   Color3.fromRGB(255, 160,  92)},
+}
+local function tintFor(rarity)
+    if type(rarity) ~= "string" then return P.faint end
+    local low = rarity:lower()
+    for _, pair in ipairs(RARITY_TINT) do
+        if low:find(pair[1], 1, true) then return pair[2] end
+    end
+    return P.faint
 end
 
 -- ---------------------------------------------------------------------------
--- the skin picker: our own ScreenGui, opened from the window
+-- the skin browser
 -- ---------------------------------------------------------------------------
 
 local Picker = {gui = nil, open = false}
@@ -785,72 +818,89 @@ local function closePicker()
     if Picker.onClose then Picker.onClose() end
 end
 
-local function buildCards(grid, items, chosen, onPick)
+local function card(hit, it, chosen, onPick)
+    local sel = (it.name == chosen)
+    local body = Instance.new("Frame")
+    body.Size = UDim2.fromOffset(132, 156)
+    body.BackgroundColor3 = sel and P.hover or P.card
+    body.BorderSizePixel = 0
+    body.Parent = hit
+    corner(body, 10)
+    local edge = stroke(body, sel and P.accent or P.line, sel and 2 or 1)
+
+    local pic = Instance.new("ImageLabel")
+    pic.Size = UDim2.new(1, -16, 0, 104)
+    pic.Position = UDim2.fromOffset(8, 8)
+    pic.BackgroundColor3 = P.bg
+    pic.BorderSizePixel = 0
+    setp(pic, "ScaleType", Enum and Enum.ScaleType and Enum.ScaleType.Fit)
+    pic.Image = it.special and "" or (thumbFor(it.src) or "")
+    pic.Parent = body
+    corner(pic, 7)
+
+    if pic.Image == "" then
+        local letter = Instance.new("TextLabel")
+        letter.BackgroundTransparency = 1
+        letter.Font = FONTB
+        letter.Text = it.special and "~" or string.upper(string.sub(it.name, 1, 1))
+        letter.TextSize = it.special and 26 or 32
+        letter.TextColor3 = it.special and P.faint or P.faint
+        letter.Size = UDim2.fromScale(1, 1)
+        letter.Parent = pic
+    end
+
+    local nm = Instance.new("TextLabel")
+    nm.BackgroundTransparency = 1
+    nm.Font = FONT
+    nm.Text = it.name
+    nm.TextSize = 12
+    nm.TextColor3 = sel and P.text or P.dim
+    setp(nm, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
+    nm.Size = UDim2.new(1, -16, 0, 16)
+    nm.Position = UDim2.new(0, 8, 0, 116)
+    nm.Parent = body
+
+    if it.rarity and not it.special then
+        local r = Instance.new("TextLabel")
+        r.BackgroundTransparency = 1
+        r.Font = FONT
+        r.Text = it.rarity
+        r.TextSize = 10
+        r.TextColor3 = tintFor(it.rarity)
+        setp(r, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
+        r.Size = UDim2.new(1, -16, 0, 14)
+        r.Position = UDim2.new(0, 8, 0, 133)
+        r.Parent = body
+    end
+
+    local btn = Instance.new("TextButton")
+    btn.BackgroundTransparency = 1
+    btn.Text = ""
+    btn.Size = UDim2.fromScale(1, 1)
+    btn.Parent = body
+    btn.MouseEnter:Connect(function()
+        if not sel then
+            body.BackgroundColor3 = P.hover
+            edge.Color = P.faint
+        end
+    end)
+    btn.MouseLeave:Connect(function()
+        if not sel then
+            body.BackgroundColor3 = P.card
+            edge.Color = P.line
+        end
+    end)
+    btn.MouseButton1Click:Connect(function()
+        if onPick then onPick(it) end
+    end)
+end
+
+local function fillGrid(grid, items, chosen, onPick)
     for _, child in ipairs(grid:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
     end
     for _, it in ipairs(items) do
-        local card = Instance.new("Frame")
-        card.Size = UDim2.fromOffset(124, 144)
-        card.BackgroundColor3 = (it.name == chosen) and P.hover or P.card
-        card.BorderSizePixel = 0
-        card.Parent = grid
-        corner(card, 9)
-        stroke(card, (it.name == chosen) and P.accent or P.line, (it.name == chosen) and 2 or 1)
-
-        local pic = Instance.new("ImageLabel")
-        pic.Size = UDim2.new(1, -16, 0, 96)
-        pic.Position = UDim2.fromOffset(8, 8)
-        pic.BackgroundColor3 = P.bg
-        pic.BorderSizePixel = 0
-        setp(pic, "ScaleType", Enum and Enum.ScaleType and Enum.ScaleType.Fit)
-        pic.Image = thumbFor(it.src) or ""
-        pic.Parent = card
-        corner(pic, 6)
-
-        if pic.Image == "" then
-            local letter = Instance.new("TextLabel")
-            letter.BackgroundTransparency = 1
-            letter.Font = FONTB
-            letter.Text = string.sub(it.name, 1, 1)
-            letter.TextSize = 30
-            letter.TextColor3 = P.faint
-            letter.Size = UDim2.fromScale(1, 1)
-            letter.Parent = pic
-        end
-
-        local nm = Instance.new("TextLabel")
-        nm.BackgroundTransparency = 1
-        nm.Font = FONT
-        nm.Text = it.name
-        nm.TextSize = 12
-        nm.TextColor3 = (it.name == chosen) and P.text or P.dim
-        setp(nm, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
-        nm.Size = UDim2.new(1, -16, 0, 16)
-        nm.Position = UDim2.new(0, 8, 0, 108)
-        nm.Parent = card
-
-        if it.rarity then
-            local r = Instance.new("TextLabel")
-            r.BackgroundTransparency = 1
-            r.Font = FONT
-            r.Text = it.rarity
-            r.TextSize = 10
-            r.TextColor3 = P.faint
-            setp(r, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
-            r.Size = UDim2.new(1, -16, 0, 14)
-            r.Position = UDim2.new(0, 8, 0, 124)
-            r.Parent = card
-        end
-
-        local btn = Instance.new("TextButton")
-        btn.BackgroundTransparency = 1
-        btn.Text = ""
-        btn.Size = UDim2.fromScale(1, 1)
-        btn.Parent = card
-        btn.MouseButton1Click:Connect(function()
-            if onPick then onPick(it) end
-        end)
+        card(grid, it, chosen, onPick)
     end
 end
 
@@ -860,14 +910,14 @@ local function openPicker(title, items, chosen, onPick)
     gui.Name = "AscendantPicker"
     gui.ResetOnSpawn = false
     gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 999
+    gui.DisplayOrder = 9999
     local parent = (type(gethui) == "function" and gethui()) or game:GetService("CoreGui")
     gui.Parent = parent
     Picker.gui, Picker.open = gui, true
 
     local shade = Instance.new("TextButton")
     shade.BackgroundColor3 = Color3.new(0, 0, 0)
-    shade.BackgroundTransparency = 0.45
+    shade.BackgroundTransparency = 0.5
     shade.BorderSizePixel = 0
     shade.Text = ""
     shade.Size = UDim2.fromScale(1, 1)
@@ -875,21 +925,42 @@ local function openPicker(title, items, chosen, onPick)
     shade.MouseButton1Click:Connect(closePicker)
 
     local win = Instance.new("Frame")
-    win.Size = UDim2.fromOffset(760, 520)
+    win.Size = UDim2.fromOffset(792, 552)
     win.Position = UDim2.fromScale(0.5, 0.5)
     win.AnchorPoint = Vector2.new(0.5, 0.5)
     win.BackgroundColor3 = P.panel
     win.BorderSizePixel = 0
     win.Parent = gui
-    corner(win, 14)
+    corner(win, 16)
     stroke(win, P.line, 1)
 
     local head = Instance.new("Frame")
     head.BackgroundTransparency = 1
-    head.Size = UDim2.new(1, -40, 0, 44)
-    head.Position = UDim2.fromOffset(20, 12)
+    head.Size = UDim2.new(1, -40, 0, 40)
+    head.Position = UDim2.fromOffset(20, 16)
     head.Parent = win
-    label(head, title, 16, P.text, true, 0, 26)
+
+    local titleLbl = Instance.new("TextLabel")
+    titleLbl.BackgroundTransparency = 1
+    titleLbl.Font = FONTB
+    titleLbl.Text = title
+    titleLbl.TextSize = 17
+    titleLbl.TextColor3 = P.text
+    setp(titleLbl, "TextXAlignment", Enum and Enum.TextXAlignment and Enum.TextXAlignment.Left)
+    setp(titleLbl, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
+    titleLbl.Size = UDim2.new(1, -330, 1, 0)
+    titleLbl.Parent = head
+
+    local count = Instance.new("TextLabel")
+    count.BackgroundTransparency = 1
+    count.Font = FONT
+    count.Text = ""
+    count.TextSize = 12
+    count.TextColor3 = P.faint
+    setp(count, "TextXAlignment", Enum and Enum.TextXAlignment and Enum.TextXAlignment.Left)
+    count.Size = UDim2.new(1, -330, 1, 0)
+    count.Position = UDim2.fromOffset(0, 18)
+    count.Parent = head
 
     local search = Instance.new("TextBox")
     search.BackgroundColor3 = P.card
@@ -901,12 +972,13 @@ local function openPicker(title, items, chosen, onPick)
     search.TextColor3 = P.text
     search.TextSize = 13
     search.ClearTextOnFocus = false
-    search.Size = UDim2.fromOffset(220, 32)
-    search.Position = UDim2.new(1, -240, 0, 18)
+    search.Size = UDim2.fromOffset(230, 34)
+    search.Position = UDim2.new(1, -296, 0.5, 0)
+    search.AnchorPoint = Vector2.new(0, 0.5)
     search.Parent = head
-    corner(search, 7)
+    corner(search, 8)
     stroke(search, P.line, 1)
-    padding(search, 8)
+    padding(search, 9)
 
     local close = Instance.new("TextButton")
     close.BackgroundColor3 = P.card
@@ -915,10 +987,12 @@ local function openPicker(title, items, chosen, onPick)
     close.Text = "x"
     close.TextColor3 = P.dim
     close.TextSize = 14
-    close.Size = UDim2.fromOffset(28, 28)
-    close.Position = UDim2.new(1, -60, 0, 19)
+    close.Size = UDim2.fromOffset(34, 34)
+    close.Position = UDim2.new(1, -46, 0.5, 0)
+    close.AnchorPoint = Vector2.new(0, 0.5)
     close.Parent = head
-    corner(close, 6)
+    corner(close, 8)
+    stroke(close, P.line, 1)
     close.MouseButton1Click:Connect(closePicker)
 
     local scroll = Instance.new("ScrollingFrame")
@@ -928,35 +1002,40 @@ local function openPicker(title, items, chosen, onPick)
     scroll.ScrollBarImageColor3 = P.line
     scroll.CanvasSize = UDim2.new()
     setp(scroll, "AutomaticCanvasSize", Enum and Enum.AutomaticSize and Enum.AutomaticSize.Y)
-    scroll.Size = UDim2.new(1, -40, 1, -84)
-    scroll.Position = UDim2.fromOffset(20, 64)
+    scroll.Size = UDim2.new(1, -40, 1, -96)
+    scroll.Position = UDim2.fromOffset(20, 80)
     scroll.Parent = win
 
     local grid = Instance.new("UIGridLayout")
-    grid.CellSize = UDim2.fromOffset(124, 144)
+    grid.CellSize = UDim2.fromOffset(132, 156)
     grid.CellPadding = UDim2.fromOffset(10, 10)
     setp(grid, "SortOrder", Enum and Enum.SortOrder and Enum.SortOrder.LayoutOrder)
     grid.Parent = scroll
 
-    local pool = items
-    buildCards(scroll, pool, chosen, function(it)
-        if onPick then onPick(it) end
-        closePicker()
-    end)
-
-    search:GetPropertyChangedSignal("Text"):Connect(function()
-        local q = string.lower(search.Text)
-        local filtered = {}
+    local function refresh(q)
+        q = string.lower(tostring(q or ""))
+        local list = {}
         for _, it in ipairs(items) do
             if q == "" or string.find(string.lower(it.name), q, 1, true) then
-                filtered[#filtered + 1] = it
+                list[#list + 1] = it
             end
         end
-        buildCards(scroll, filtered, chosen, function(it)
+        count.Text = #list .. " of " .. #items
+        fillGrid(scroll, list, chosen, function(it)
             if onPick then onPick(it) end
             closePicker()
         end)
-    end)
+    end
+
+    refresh("")
+    search:GetPropertyChangedSignal("Text"):Connect(function() refresh(search.Text) end)
+end
+
+-- Cat.skins is keyed by weapon name, so # on it is always 0. Count it.
+local function catalogTotals()
+    local total = 0
+    for _, list in pairs(Cat.skins) do total = total + #list end
+    return #Cat.weapons, total
 end
 
 -- ---------------------------------------------------------------------------
@@ -970,7 +1049,7 @@ local function swapCount(weapon)
     return n
 end
 local function skinItems(weapon)
-    local out = {}
+    local out = {{name = "Default", special = true}}
     for _, n in ipairs(Cat.skins[weapon] or {}) do
         local info = Cat.info[weapon] and Cat.info[weapon][n]
         out[#out + 1] = {name = n, src = info and info.src, rarity = info and info.rarity}
@@ -986,18 +1065,18 @@ local function weaponsInSlot(slot)
 end
 
 -- ---------------------------------------------------------------------------
--- UI
+-- UI -- Fluent-modded
 -- ---------------------------------------------------------------------------
 
-local UI = nil
+-- The library ships as a single file: a mini module-tree builder that ends by
+-- returning the MainModule table. loadstring(...)() is the whole load.
+local Fluent
 
--- Each step reports what it actually got, so a failure here names itself
--- instead of ending in "nil".
-local function boot()
+local function bootUI()
     local body, used
     for _, url in ipairs(UI_URLS) do
         local ok, got = pcall(function() return game:HttpGet(url) end)
-        if ok and type(got) == "string" and #got > 2000 then
+        if ok and type(got) == "string" and #got > 20000 then
             body, used = got, url
             break
         end
@@ -1006,25 +1085,21 @@ local function boot()
         warn("[ASCENDANT] UI download failed on all " .. #UI_URLS .. " paths")
         return false
     end
-    warn("[ASCENDANT] UI source: " .. #body .. " bytes from " .. used)
-
     local fn, cerr = loadstring(body)
     if type(fn) ~= "function" then
         warn("[ASCENDANT] UI did not compile: " .. tostring(cerr))
-        local head = body:sub(1, 80):gsub("%s+", " ")
-        warn("[ASCENDANT] source starts with: " .. head)
         return false
     end
     local ok, res = pcall(fn)
     if not ok then
-        warn("[ASCENDANT] UI errored while running: " .. tostring(res))
+        warn("[ASCENDANT] UI errored while building: " .. tostring(res))
         return false
     end
-    if type(res) ~= "table" then
-        warn("[ASCENDANT] UI returned " .. type(res) .. ", expected a table")
+    if type(res) ~= "table" or type(res.CreateWindow) ~= "function" then
+        warn("[ASCENDANT] UI returned " .. type(res) .. ", no CreateWindow")
         return false
     end
-    UI = res
+    Fluent = res
     return true
 end
 
@@ -1035,26 +1110,38 @@ end
 pcall(loadSettings)
 pcall(loadConfig)
 
-if not boot() then
+if not bootUI() then
     return
 end
 
-local Window = UI:CreateWindow({
-    Title = "ASCENDANT",
-    Center = true,
-    Draggable = true,
-    Resizable = true,
-    ToggleButton = true,
-    ConfigFolder = "ASCENDANT",
-})
+local function makeWindow(acrylic)
+    return Fluent:CreateWindow({
+        Title      = "ASCENDANT",
+        SubTitle   = "RIVALS cosmetics",
+        Version    = VERSION,
+        TabWidth   = 152,
+        Size       = UDim2.fromOffset(724, 620),
+        Acrylic    = acrylic,
+        Theme      = Cfg.theme,
+        MinimizeKey = Enum.KeyCode.RightShift,
+        Search     = { Search = true },
+        Tags       = { { Text = "RIVALS", Color = Color3.fromRGB(120, 170, 255) } },
+    })
+end
 
-local function toast(msg, kind)
+-- Acrylic needs a blur model in Workspace; some executors refuse the model
+-- insert and the whole window dies with it. Retry once without it.
+local Win = makeWindow(true)
+if not Win then
+    Win = makeWindow(false)
+end
+
+local function notify(msg, kind)
     local ok = pcall(function()
-        UI:Notify({
-            Title = kind == "bad" and "ASCENDANT - error" or "ASCENDANT",
+        Fluent:Notify({
+            Title = kind == "bad" and "ASCENDANT - error" or (kind == "warn" and "ASCENDANT - notice" or "ASCENDANT"),
             Content = tostring(msg),
-            Delay = kind == "bad" and 5 or 3,
-            Color = kind == "bad" and P.bad or (kind == "warn" and Color3.fromRGB(250, 204, 21) or P.good),
+            Duration = kind == "bad" and 6 or 4,
         })
     end)
     if not ok then
@@ -1064,83 +1151,247 @@ end
 
 local function doApply(panic)
     task.spawn(function()
-        local ok, err = pcall(applyConfig, panic, toast)
+        notify(panic and "Restoring the game's own look..." or "Applying...", "warn")
+        local ok, err = pcall(applyConfig, panic, notify)
         if not ok then
             setStatus(false, "%s", tostring(err))
-            toast(tostring(err), "bad")
+            notify(tostring(err), "bad")
         end
     end)
 end
 
 -- Skins ---------------------------------------------------------------------
 
-local SkinTab = Window:CreateTab("Skins")
+local SkinTab = Win:AddTab({ Title = "Skins", Icon = "swords" })
 
-if SkinTab.CreateSection then SkinTab:CreateSection("Weapon") end
-local weaponHolder = {}
-local currentSlot = "Primary"
-local weaponList = weaponsInSlot(currentSlot)
+-- A one-line status strip under the controls. Built by hand instead of through
+-- AddParagraph because that element fixes its frame at 52 px, and a long skin
+-- name clips inside it.
+local function statusStrip(parent, height, order)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, 0, 0, height or 54)
+    f.BackgroundColor3 = P.card
+    f.BackgroundTransparency = 0.3
+    f.BorderSizePixel = 0
+    f.LayoutOrder = order or 900
+    f.Parent = parent
+    corner(f, 6)
+    stroke(f, P.line, 1, 0.55)
 
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1
+    t.Font = FONT
+    t.Text = ""
+    t.TextSize = 12
+    t.TextWrapped = true
+    t.TextColor3 = P.dim
+    setp(t, "TextXAlignment", Enum and Enum.TextXAlignment and Enum.TextXAlignment.Left)
+    setp(t, "TextYAlignment", Enum and Enum.TextYAlignment and Enum.TextYAlignment.Center)
+    t.Size = UDim2.new(1, -20, 1, -12)
+    t.Position = UDim2.fromOffset(10, 6)
+    t.Parent = f
+    return t
+end
+
+local skinSummary
+local function refreshSkinSummary()
+    if not skinSummary then return end
+    local w = S.weapon
+    if not w then
+        skinSummary.Text = "No weapon selected."
+        return
+    end
+    local cur = currentSkin(w)
+    local swaps = swapCount(w)
+    skinSummary.Text = string.format(
+        "%s   |   skin: %s   |   %d swap%s   |   %d listed",
+        tostring(w), tostring(cur or "game default"),
+        swaps, swaps == 1 and "" or "s", #(Cat.skins[w] or {}))
+end
+
+local SecPick = SkinTab:AddSection("Pick a weapon", "target")
+
+-- slotDrop's callback fires while weaponDrop is still nil on the very first
+-- value, so the weapon drop is assigned after and guarded here.
 local weaponDrop
-weaponDrop = Window:AddDropdown(SkinTab, "Weapon", "Pick the weapon whose skin you want to change", weaponList, false, S.weapon or weaponList[1], function(value)
-    S.weapon = value
-end)
 
-local slotDrop = Window:AddDropdown(SkinTab, "Slot", "Group the weapon list by loadout slot", SLOT_ORDER, false, currentSlot, function(value)
-    currentSlot = value
-    if weaponDrop and weaponDrop.Update then
-        pcall(function() weaponDrop:Update(weaponsInSlot(value)) end)
-    end
-end)
+local slotDrop = SecPick:AddDropdown("asc_slot", {
+    Title = "Slot",
+    Description = "Group the weapon list by loadout slot",
+    Values = SLOT_ORDER,
+    Default = "Primary",
+    Callback = function(value)
+        local list = weaponsInSlot(value)
+        if weaponDrop then
+            pcall(function()
+                weaponDrop:SetValues(list)
+                if #list > 0 then weaponDrop:SetValue(list[1]) end
+            end)
+        end
+        S.weapon = list[1] or S.weapon
+        refreshSkinSummary()
+    end,
+})
 
-Window:AddButton(SkinTab, "Choose skin", "Opens the grid with pictures", function()
-    if not S.weapon then return end
-    if not Cat.loaded then toast("Lists still loading", "warn") return end
-    openPicker(S.when or ("Skin for " .. S.weapon), skinItems(S.weapon), currentSkin(S.weapon), function(it)
-        guarded(function() setMapping("skins", S.weapon, it.name) end, it.name)
-        toast(S.weapon .. " -> " .. it.name, "ok")
+weaponDrop = SecPick:AddDropdown("asc_weapon", {
+    Title = "Weapon",
+    Description = "The weapon whose skin you want to change",
+    Values = weaponsInSlot("Primary"),
+    Default = (weaponsInSlot("Primary")[1]) or "Assault Rifle",
+    Callback = function(v)
+        S.weapon = v
+        refreshSkinSummary()
+    end,
+})
+
+S.weapon = weaponsInSlot("Primary")[1]
+
+local function browseSkins()
+    if not S.weapon then notify("Pick a weapon first", "warn") return end
+    if not Cat.loaded then notify("The skin list is still downloading", "warn") return end
+    openPicker("Skins for " .. S.weapon, skinItems(S.weapon), currentSkin(S.weapon), function(it)
+        if it.special then
+            guarded(function() setMapping("skins", S.weapon, nil) end, S.weapon)
+            notify(S.weapon .. " back to the game default", "ok")
+        else
+            if not guarded(function() setMapping("skins", S.weapon, it.name) end, it.name) then
+                notify(S.status, "bad")
+                return
+            end
+            notify(S.weapon .. " -> " .. it.name, "ok")
+        end
+        refreshSkinSummary()
     end)
-end)
+end
 
-Window:AddButton(SkinTab, "Default skin", "Back to the game's own model for this weapon", function()
-    if not S.weapon then return end
-    guarded(function() setMapping("skins", S.weapon, nil) end, S.weapon)
-    toast(S.weapon .. " restored", "ok")
-end)
+SecPick:AddButton({
+    Title = "Browse skins",
+    Description = "Opens the grid with pictures",
+    Callback = browseSkins,
+})
 
-Window:AddButton(SkinTab, "Show setup", "What is set right now", function()
-    local n = 0
-    local parts = {}
+SecPick:AddButton({
+    Title = "Game default",
+    Description = "Removes this weapon's skin line",
+    Callback = function()
+        if not S.weapon then return end
+        guarded(function() setMapping("skins", S.weapon, nil) end, S.weapon)
+        notify(S.weapon .. " restored", "ok")
+        refreshSkinSummary()
+    end,
+})
+
+local SecNow = SkinTab:AddSection("Right now", "list")
+skinSummary = statusStrip(SecNow.Container, 54)
+refreshSkinSummary()
+
+-- Loadout -------------------------------------------------------------------
+
+local LoadTab = Win:AddTab({ Title = "Loadout", Icon = "layers" })
+
+local SecSwap = LoadTab:AddSection("Skin swaps", "repeat")
+
+SecSwap:AddParagraph(nil, {
+    Title = "Swaps",
+    Content = "Makes a skin you own render as another. Saved as  Weapon | Owned > Target.",
+})
+
+local function swapTargets()
+    local out = {}
+    for _, n in ipairs(Cat.skins[S.weapon] or {}) do out[#out + 1] = n end
+    if #out == 0 then
+        for _, w in ipairs(Cat.weapons) do
+            for _, n in ipairs(Cat.skins[w] or {}) do
+                if not table.find(out, n) then out[#out + 1] = n end
+            end
+        end
+        table.sort(out)
+    end
+    if #out == 0 then out = {"Default"} end
+    return out
+end
+
+local function ownedSkins()
+    local out, seen = {}, {}
+    for w, map in pairs(S.swaps) do
+        for owned in pairs(map) do
+            if not seen[owned] then
+                seen[owned] = true
+                out[#out + 1] = owned
+            end
+        end
+    end
     for w, v in pairs(S.values.skins or {}) do
-        n = n + 1
-        if n <= 6 then parts[#parts + 1] = w .. "=" .. v end
+        if not seen[v] then seen[v] = true out[#out + 1] = v end
     end
-    toast(n == 0 and "Nothing set yet" or (n .. " weapons: " .. table.concat(parts, ", ")), "ok")
-end)
+    table.sort(out)
+    return out
+end
 
--- Cosmetics -----------------------------------------------------------------
-
-local CosTab = Window:CreateTab("Cosmetics")
-Window:AddParagraph(CosTab, "Wraps, finishers and charms",
-    "Pick one you own, then what it should look like. Saved as Owned=Target.")
-
-Window:AddButton(CosTab, "Choose wrap", "Wraps you own", function()
-    local names = {}
-    for n in pairs(S.values.wraps or {}) do names[#names + 1] = n end
-    table.sort(names)
-    if #names == 0 then toast("No wraps set - add one from the config first", "warn") return end
-    openPicker("Wrap", (function()
-        local out = {}
-        for _, n in ipairs(names) do out[#out + 1] = {name = n} end
+local ownedDrop = SecSwap:AddDropdown("asc_owned", {
+    Title = "Skin you own",
+    Description = "Skins already named in this config, plus this weapon's list",
+    Values = (function()
+        local out = ownedSkins()
+        for _, n in ipairs(Cat.skins[S.weapon] or {}) do
+            if not table.find(out, n) then out[#out + 1] = n end
+        end
+        table.sort(out)
+        if #out == 0 then out = {"Default"} end
         return out
-    end)(), nil, function(it)
-        toast("Selected " .. it.name, "ok")
-    end)
-end)
+    end)(),
+    Default = "Default",
+})
+
+local targetDrop = SecSwap:AddDropdown("asc_target", {
+    Title = "Should look like",
+    Description = "The skin the game will render",
+    Values = swapTargets(),
+    Default = swapTargets()[1],
+})
+
+SecSwap:AddButton({
+    Title = "Add swap",
+    Description = "Appends the line to the config",
+    Callback = function()
+        local owned = ownedDrop.Value
+        local target = targetDrop.Value
+        if not owned or not target then notify("Pick both skins first", "warn") return end
+        if not S.weapon then notify("Pick a weapon on the Skins tab", "warn") return end
+        if not guarded(function() setSwap(S.weapon, owned, target) end, target) then
+            notify(S.status, "bad")
+            return
+        end
+        notify(S.weapon .. " | " .. owned .. " > " .. target, "ok")
+        refreshSkinSummary()
+    end,
+})
+
+SecSwap:AddButton({
+    Title = "Clear this weapon's swaps",
+    Description = "Removes every swap line for the selected weapon",
+    Callback = function()
+        if not S.weapon then return end
+        local map = S.swaps[S.weapon]
+        if not map then notify("Nothing to clear", "warn") return end
+        for owned in pairs(map) do setSwap(S.weapon, owned, nil) end
+        notify("Cleared " .. S.weapon .. " swaps", "ok")
+        refreshSkinSummary()
+    end,
+})
+
+SecSwap:AddButton({
+    Title = "Show clashes",
+    Description = "Lines that map two skins onto the same look",
+    Callback = function()
+        local c = clashMsg()
+        notify(c or "No clashes", c and "bad" or "ok")
+    end,
+})
 
 -- Extras --------------------------------------------------------------------
 
-local ExTab = Window:CreateTab("Extras")
+local ExTab = Win:AddTab({ Title = "Extras", Icon = "sparkles" })
 
 local EXTRAS = {
     {section = "skybox", key = "Preset", label = "Sky", options = {"(game)", "blue", "space", "graveyard",
@@ -1153,9 +1404,15 @@ local EXTRAS = {
     {section = "scope", key = "Clear", label = "Scope shading", options = {"game's", "removed"}, values = {false, "on"}},
 }
 
+local SecEx = ExTab:AddSection("World and HUD", "palette")
+
 for _, e in ipairs(EXTRAS) do
-    Window:AddDropdown(ExTab, e.label, "Writes [" .. e.section .. "] " .. e.key, e.options, false,
-        (S.values[e.section] or {})[e.key] or e.options[1], function(choice)
+    SecEx:AddDropdown("asc_ex_" .. e.section, {
+        Title = e.label,
+        Description = "Writes [" .. e.section .. "] " .. e.key,
+        Values = e.options,
+        Default = (S.values[e.section] or {})[e.key] or e.options[1],
+        Callback = function(choice)
             local v = choice
             if e.values then
                 local idx = 1
@@ -1165,115 +1422,235 @@ for _, e in ipairs(EXTRAS) do
                 v = nil
             end
             guarded(function() setMapping(e.section, e.key, v and tostring(v) or nil) end, choice)
-            toast(e.label .. ": " .. choice, "ok")
-        end)
+            notify(e.label .. ": " .. tostring(choice), "ok")
+        end,
+    })
 end
 
-Window:AddColorPicker(ExTab, "Tracer colour", "Hex for [Tracers] Color", Color3.fromRGB(255, 102, 204), function(c)
-    local hex = string.lower(c:ToHex())
-    guarded(function() setMapping("tracers", "Color", hex) end, hex)
-    toast("Tracers #" .. hex, "ok")
-end)
+local SecLook = ExTab:AddSection("Your own", "brush")
 
-Window:AddInput(ExTab, "Hit sound", "Asset id for [Sounds] Hit", "e.g. 13110130082", function(v)
-    v = tostring(v or ""):gsub("%D", "")
-    if v ~= "" then
-        guarded(function() setMapping("sounds", "Hit", v) end, v)
-        toast("Hit sound " .. v, "ok")
-    end
-end)
+SecLook:AddColorPicker("asc_tracer", {
+    Title = "Tracer colour",
+    Description = "Writes [Tracers] Color",
+    Default = Color3.fromRGB(255, 102, 204),
+    Callback = function(c)
+        local hex = string.lower(c:ToHex())
+        guarded(function() setMapping("tracers", "Color", hex) end, hex)
+        notify("Tracers #" .. hex, "ok")
+    end,
+})
 
--- Library -------------------------------------------------------------------
+SecLook:AddInput("asc_hitsound", {
+    Title = "Hit sound",
+    Description = "Asset id for [Sounds] Hit",
+    Placeholder = "e.g. 13110130082",
+    Callback = function(v)
+        v = tostring(v or ""):gsub("%D", "")
+        if v ~= "" then
+            guarded(function() setMapping("sounds", "Hit", v) end, v)
+            notify("Hit sound " .. v, "ok")
+        end
+    end,
+})
 
-local LibTab = Window:CreateTab("Library")
+-- Engine --------------------------------------------------------------------
 
-Window:AddButton(LibTab, "Save config", "Write rivals_config.lua", function()
-    if saveConfig() then toast("Config written", "ok") else toast(S.status, "bad") end
-end)
+local EngTab = Win:AddTab({ Title = "Engine", Icon = "cpu" })
 
-Window:AddButton(LibTab, "Apply", "Run the engine with the saved config", function()
-    doApply(false)
-end)
+local SecRun = EngTab:AddSection("Run", "play")
 
-Window:AddButton(LibTab, "Restore game look", "Runs the engine on an empty config", function()
-    doApply(true)
-end)
+local engineStatus = statusStrip(SecRun.Container, 44, 0)
+onStatus = function(ok, msg)
+    engineStatus.Text = (ok and "" or "! ") .. tostring(msg)
+    engineStatus.TextColor3 = ok and P.good or P.bad
+end
+onStatus(S.ok, S.status)
 
-Window:AddButton(LibTab, "Undo last save", "Puts the previous config back", function()
-    local ok, body = pcall(readfile, BACKUP)
-    if not ok or type(body) ~= "string" or body == "" then
-        toast("No backup yet", "warn")
-        return
-    end
-    if S.dirty then toast("Save or discard your changes first", "warn") return end
-    history_push(S.base or "")
-    pcall(writefile, FILE, body)
-    loadConfig()
-    toast("Backup restored", "ok")
-end)
+SecRun:AddButton({
+    Title = "Apply",
+    Description = "Saves the config and runs the engine",
+    Callback = function() doApply(false) end,
+})
 
-Window:AddButton(LibTab, "Copy share code", "RSC1 base64 of the saved config", function()
-    if type(base64encode) ~= "function" then toast("base64 unavailable", "bad") return end
-    local out = {}
-    for l in ((S.base or "") .. "\n"):gmatch("(.-)\n") do
-        l = trim(l)
-        if l ~= "" and l:sub(1, 2) ~= "--" then out[#out + 1] = l end
-    end
-    local ok = pcall(setclipboard, "RSC1:" .. base64encode(table.concat(out, "\n")))
-    toast(ok and "Share code copied" or "Clipboard unavailable", ok and "ok" or "bad")
-end)
+SecRun:AddButton({
+    Title = "Save config",
+    Description = "Writes rivals_config.lua, keeps one backup",
+    Callback = function()
+        if saveConfig() then notify("Config written", "ok") else notify(S.status, "bad") end
+    end,
+})
 
-Window:AddParagraph(LibTab, "Status", "The engine line below is the last result.")
+SecRun:AddButton({
+    Title = "Restore the game's look",
+    Description = "Runs the engine on an empty config",
+    Callback = function() doApply(true) end,
+})
+
+local SecSafe = EngTab:AddSection("Recovery", "shield")
+
+SecSafe:AddButton({
+    Title = "Undo last save",
+    Description = "Puts the previous config back",
+    Callback = function()
+        local ok, body = pcall(readfile, BACKUP)
+        if not ok or type(body) ~= "string" or body == "" then
+            notify("No backup yet", "warn")
+            return
+        end
+        if S.dirty then notify("Save or discard your changes first", "warn") return end
+        history_push(S.base or "")
+        pcall(writefile, FILE, body)
+        loadConfig()
+        notify("Backup restored", "ok")
+    end,
+})
+
+SecSafe:AddButton({
+    Title = "Copy share code",
+    Description = "RSC1 base64 of the saved config",
+    Callback = function()
+        if type(base64encode) ~= "function" then notify("base64 unavailable", "bad") return end
+        local out = {}
+        for l in ((S.base or "") .. "\n"):gmatch("(.-)\n") do
+            l = trim(l)
+            if l ~= "" and l:sub(1, 2) ~= "--" then out[#out + 1] = l end
+        end
+        local ok = pcall(setclipboard, "RSC1:" .. base64encode(table.concat(out, "\n")))
+        notify(ok and "Share code copied" or "Clipboard unavailable", ok and "ok" or "bad")
+    end,
+})
+
+SecSafe:AddButton({
+    Title = "Reload config",
+    Description = "Re-read rivals_config.lua from disk",
+    Callback = function()
+        loadConfig()
+        refreshSkinSummary()
+        notify("Config reloaded", "ok")
+    end,
+})
 
 -- Settings ------------------------------------------------------------------
 
-local SetTab = Window:CreateTab("Settings")
+local SetTab = Win:AddTab({ Title = "Settings", Icon = "settings" })
 
-Window:AddToggle(SetTab, "Auto-apply on join", "Runs once per server when the weapons load", Cfg.autoapply, function(v)
-    Cfg.autoapply = v
-    saveSettings()
-end)
+local SecBehaviour = SetTab:AddSection("Behaviour", "toggle-left")
 
-Window:AddToggle(SetTab, "Safe mode", "Skins, wraps, finishers and charms only", Cfg.safe, function(v)
-    Cfg.safe = v
-    saveSettings()
-end)
+SecBehaviour:AddToggle("asc_autoapply", {
+    Title = "Apply on join",
+    Description = "Runs once per server, as soon as the weapon models load",
+    Default = Cfg.autoapply,
+    Callback = function(v) Cfg.autoapply = v saveSettings() end,
+})
 
-Window:AddToggle(SetTab, "Strict engine", "Local engine file only, never downloads", Cfg.strictEngine, function(v)
-    Cfg.strictEngine = v
-    saveSettings()
-end)
+SecBehaviour:AddToggle("asc_safe", {
+    Title = "Safe mode",
+    Description = "Skins, wraps, finishers and charms only",
+    Default = Cfg.safe,
+    Callback = function(v) Cfg.safe = v saveSettings() end,
+})
 
-Window:AddToggle(SetTab, "Thumbnails", "Off saves bandwidth and memory", Cfg.images, function(v)
-    Cfg.images = v
-    saveSettings()
-end)
+SecBehaviour:AddToggle("asc_strict", {
+    Title = "Strict engine",
+    Description = "Local engine file only, never downloads",
+    Default = Cfg.strictEngine,
+    Callback = function(v) Cfg.strictEngine = v saveSettings() end,
+})
 
-pcall(function()
-    local kc = Enum and Enum.KeyCode and Enum.KeyCode.RightShift
-    Window:AddKeybind(SetTab, "Show / hide", "Toggles the window", kc, function() end)
-end)
+local SecPerf = SetTab:AddSection("Performance", "gauge")
 
-Window:AddButton(SetTab, "Reload lists", "Download the weapon and skin list again", function()
-    toast("Reloading lists...", "ok")
-    loadCatalog(function(ok2) toast(ok2 and "Lists loaded" or "Lists failed", ok2 and "ok" or "bad") end)
-end)
+SecPerf:AddToggle("asc_thumbs", {
+    Title = "Thumbnails",
+    Description = "Off saves bandwidth and memory",
+    Default = Cfg.images,
+    Callback = function(v)
+        Cfg.images = v
+        saveSettings()
+        if not v then notify("Pictures off - cards show initials", "warn") end
+    end,
+})
 
-Window:AddButton(SetTab, "Reload config", "Re-read rivals_config.lua", function()
-    loadConfig()
-    toast("Config reloaded", "ok")
-end)
+local SecTheme = SetTab:AddSection("Look", "drop")
 
-Window:AddButton(SetTab, "Unload", "Shut ASCENDANT down", function()
-    if type(_G.__ASCENDANT) == "table" and _G.__ASCENDANT.stop then
-        _G.__ASCENDANT.stop()
+-- The library keys themes by display name and keeps them in Fluent.Themes, but
+-- that table is built lazily, so the list is filtered against SetTheme itself.
+local THEME_CANDIDATES = {
+    "Deep Ocean", "Galaxy Purple", "Midnight Blue", "Neon Purple", "Neon Cyber",
+    "Royal Blue", "Blood Red", "AMOLED", "Charcoal", "Ash Gray", "Pearl White", "RGB",
+}
+local themeList = {}
+do
+    local live = Fluent.Themes
+    if type(live) == "table" and #live > 0 then
+        for _, n in ipairs(live) do
+            if type(n) == "string" and not table.find(themeList, n) then themeList[#themeList + 1] = n end
+        end
     end
-end)
+    for _, n in ipairs(THEME_CANDIDATES) do
+        if not table.find(themeList, n) then themeList[#themeList + 1] = n end
+    end
+end
+
+SecTheme:AddDropdown("asc_theme", {
+    Title = "Theme",
+    Description = "Applies to the window immediately",
+    Values = themeList,
+    Default = table.find(themeList, Cfg.theme) and Cfg.theme or themeList[1],
+    Callback = function(name)
+        local ok = pcall(function() Fluent:SetTheme(name) end)
+        if ok then
+            Cfg.theme = name
+            saveSettings()
+        else
+            notify("That theme did not load", "bad")
+        end
+    end,
+})
+
+SecTheme:AddParagraph(nil, {
+    Title = "Window key",
+    Content = "Right Shift shows and hides the window.",
+})
+
+local SecMisc = SetTab:AddSection("Maintenance", "wrench")
+
+SecMisc:AddButton({
+    Title = "Reload lists",
+    Description = "Download the weapon and skin list again",
+    Callback = function()
+        notify("Reloading lists...", "warn")
+        loadCatalog(function(ok)
+            notify(ok and (#Cat.weapons .. " weapons loaded") or "The list did not download",
+                   ok and "ok" or "bad")
+            if ok then
+                pcall(function() weaponDrop:SetValues(weaponsInSlot(slotDrop.Value or "Primary")) end)
+                refreshSkinSummary()
+            end
+        end)
+    end,
+})
+
+SecMisc:AddButton({
+    Title = "Unload",
+    Description = "Shut ASCENDANT down",
+    Callback = function()
+        if type(_G.__ASCENDANT) == "table" and _G.__ASCENDANT.stop then
+            _G.__ASCENDANT.stop()
+        end
+    end,
+})
 
 -- first load ----------------------------------------------------------------
 
 loadCatalog(function(ok)
-    if ok then toast(#Cat.weapons .. " weapons, " .. #Cat.skins .. " skins", "ok") end
+    if not ok then return end
+    pcall(function()
+        weaponDrop:SetValues(weaponsInSlot(slotDrop.Value or "Primary"))
+        if S.weapon then weaponDrop:SetValue(S.weapon) end
+    end)
+    refreshSkinSummary()
+    local weapons, skins = catalogTotals()
+    notify(weapons .. " weapons, " .. skins .. " skins", "ok")
 end)
 
 task.spawn(function()
@@ -1286,7 +1663,7 @@ task.spawn(function()
                 if crashed then
                     Cfg.safe = true
                     saveSettings()
-                    toast("Last run stopped at " .. crashed:sub(1, 40) .. " - skins only", "warn")
+                    notify("Last run stopped at " .. crashed:sub(1, 40) .. " - skins only", "warn")
                 end
                 if isfile(FILE) and (readfile(FILE) or ""):find("%S") then
                     doApply(false)
@@ -1300,7 +1677,7 @@ end)
 local function stop()
     if _G.__ASCENDANT_TOKEN == TOKEN then _G.__ASCENDANT_TOKEN = nil end
     pcall(closePicker)
-    pcall(function() if UI and UI.Destroy then UI:Destroy() end end)
+    pcall(function() Fluent:Destroy() end)
     print("[ASCENDANT] unloaded")
 end
 
@@ -1313,8 +1690,9 @@ _G.__ASCENDANT = {
     panic = function() doApply(true) end,
     reload = loadConfig,
     catalog = loadCatalog,
+    ui = Fluent,
 }
 
 setStatus(true, "Ready - %d config lines", #S.lines)
-toast("Loaded. Right Shift toggles the window.", "ok")
+notify("Loaded. Right Shift shows and hides the window.", "ok")
 print("[ASCENDANT " .. VERSION .. "] ready")

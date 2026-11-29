@@ -187,28 +187,99 @@ Write-Host ("  comments  {0} stripped" -f $result.Comments)
 Write-Host ("  syntax    {0}" -f $check)
 Write-Host ''
 
-# Whole-file wrap: the result of the two stages above is XORed byte by byte and
-# written as decimal escapes, so no identifier, keyword or string survives in
-# the file. A tiny loader decodes it and hands it to loadstring.
+# Whole-file wrap. The two stages above already flattened every string literal
+# and stripped every comment; this stage removes the remaining surface entirely:
+# no identifier, keyword or punctuation survives because the shipped file is not
+# Lua source, it is a byte blob.
+#
+# Layout: the payload is cut into fixed-size chunks. Each chunk gets its own key
+# and is encoded as c[j] = p[n+1-j] XOR ((k + j*7) mod 256) written as three-digit
+# decimal escapes. Both the per-chunk reversal and the position term mean a
+# recovered key cannot decode a single byte on its own -- the decoder needs the
+# chunk index and the offset, which live in the loop, not in the data. The key
+# table is stored in reverse chunk order so K[n+1-i] is a different number from
+# the key that reads as "the key for chunk i".
 if ($Wrap) {
     $inner = [IO.File]::ReadAllBytes($Out)
-    $wrapKey = Get-Random -Minimum 1 -Maximum 256
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($b in $inner) {
-        [void]$sb.Append('\' + (($b -bxor $wrapKey)).ToString('000'))
+    $chunkSize = 8192
+    $n = [int][math]::Ceiling($inner.Length / $chunkSize)
+
+    $keys = New-Object System.Collections.Generic.List[int]
+    $chunks = New-Object System.Collections.Generic.List[string]
+
+    for ($c = 0; $c -lt $n; $c++) {
+        $off = $c * $chunkSize
+        $len = [math]::Min($chunkSize, $inner.Length - $off)
+        $k = Get-Random -Minimum 1 -Maximum 256
+        $keys.Add($k)
+
+        $sb = New-Object System.Text.StringBuilder ($len * 4)
+        for ($j = 0; $j -lt $len; $j++) {
+            $src = $off + $len - 1 - $j              # reversed within the chunk
+            $ks  = ($k + ($j + 1) * 7) % 256         # position keystream
+            $v   = [int]$inner[$src] -bxor $ks
+            [void]$sb.Append('\').Append($v.ToString('000'))
+        }
+        $chunks.Add($sb.ToString())
     }
+
+    # Tamper check. Cheap enough to be free at load, strong enough that any byte
+    # edited in the decoded payload -- a patched URL, a swapped engine hash --
+    # refuses to run instead of running as somebody else's build.
+    [int64]$acc = 0
+    for ($i = 0; $i -lt $inner.Length; $i++) {
+        $acc = ($acc + ([int]$inner[$i] + 1) * (($i % 251) + 1)) % 2147483647
+    }
+
+    # reverse the key list on the way out
+    $keysOut = New-Object System.Collections.Generic.List[int]
+    for ($i = $keys.Count - 1; $i -ge 0; $i--) { $keysOut.Add($keys[$i]) }
+
+    $keyLiteral = ($keysOut -join ',')
+    $chunkLines = New-Object System.Text.StringBuilder
+    [void]$chunkLines.Append("local C={`n")
+    for ($i = 0; $i -lt $chunks.Count; $i++) {
+        if ($i -gt 0) { [void]$chunkLines.Append(",`n") }
+        [void]$chunkLines.Append('"').Append($chunks[$i]).Append('"')
+    }
+    [void]$chunkLines.Append("`n}")
+
+    $len = $inner.Length
     $loader = @"
--- wrapped $stamp | key $wrapKey
-local K=$wrapKey
-local B="$($sb.ToString())"
-local t={}
-for i=1,#B do t[i]=string.char(bit32.bxor(string.byte(B,i),K)) end
-local f,err=loadstring(table.concat(t))
-if not f then error("decode failed: "..tostring(err),0) end
+local K={$keyLiteral}
+$($chunkLines.ToString())
+local n=#C
+local o={}
+local b=bit32.bxor
+for i=1,n do
+  local c=C[i]
+  local k=K[n+1-i]
+  local m=#c
+  local t={}
+  for j=1,m do
+    t[j]=string.char(b(string.byte(c,j),(k+j*7)%256))
+  end
+  for a=1,math.floor(m/2) do
+    t[a],t[m+1-a]=t[m+1-a],t[a]
+  end
+  o[i]=table.concat(t)
+end
+local d=table.concat(o)
+local s=0
+for i=1,#d,1 do
+  s=(s+(string.byte(d,i)+1)*((i-1)%251+1))%2147483647
+end
+if s~=$acc or #d~=$len then
+  error("build integrity check failed",0)
+end
+local f,e=loadstring(d)
+if not f then
+  error(e,0)
+end
 f()
 "@
-    [IO.File]::WriteAllText($Out, $loader, (New-Object Text.UTF8Encoding $false))
-    Write-Host ("  wrapped   {0:N0} bytes -> {1:N0} bytes (key {2})" -f $inner.Length, (Get-Item -LiteralPath $Out).Length, $wrapKey)
-}
 
+    [IO.File]::WriteAllText($Out, $loader, (New-Object Text.UTF8Encoding $false))
+    Write-Host ("  wrapped   {0:N0} bytes -> {1:N0} bytes | {2} chunks" -f $inner.Length, (Get-Item -LiteralPath $Out).Length, $n)
+}
 if ($check -eq 'COMPILE FAILED') { exit 1 }
