@@ -19,6 +19,15 @@ jobs:
           $tag = "${{ github.ref_name }}"
           ./tools/obfuscate.ps1 -In src/PRISM.lua -Out "releases/$tag/PRISM.lua"
 
+      - name: latest pointer
+        shell: pwsh
+        run: |
+          $tag  = "${{ github.ref_name }}"
+          $file = "releases/$tag/PRISM.lua"
+          if (-not (Test-Path $file)) { throw "build output missing: $file" }
+          New-Item -ItemType Directory -Path "releases/latest" -Force | Out-Null
+          Copy-Item $file "releases/latest/PRISM.lua" -Force
+
       - name: manifest
         shell: pwsh
         run: |
@@ -46,4 +55,5 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: releases/${{ github.ref_name }}/PRISM.lua
+          files: |
+            releases/${{ github.ref_name }}/PRISM.lua
