@@ -31,7 +31,14 @@ local ENGINE_FILES = {
 }
 -- The engine ships from this project's own repo. The CRC below is checked
 -- before the source is ever loaded, so a changed copy is refused.
-local ENGINE_URL = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/engine/main.lua"
+-- The engine ships from this project's own repo. Two paths are tried in
+-- order: the current name first, the one the repo had before it was renamed,
+-- so a half-done rename never breaks an install. The CRC below is checked
+-- before the source is ever loaded, so a changed copy is refused either way.
+local ENGINE_URLS = {
+    "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/engine/main.lua",
+    "https://raw.githubusercontent.com/lyroxx710-cmyk/PRISM-RIVALS/main/engine/main.lua",
+}
 local ENGINE_CRC = "6432b2f1"
 local SITE       = "https://martinikaws.github.io/rivals-skins/"
 
@@ -718,9 +725,13 @@ local function engineSource()
     if Cfg.strictEngine then
         return nil, "no local engine file (strict engine is on)"
     end
-    body = fetch(ENGINE_URL)
-    if not body or #body <= 1000 then
-        return nil, "engine download failed"
+    for _, url in ipairs(ENGINE_URLS) do
+        body = fetch(url)
+        if body and #body > 1000 then break end
+        body = nil
+    end
+    if not body then
+        return nil, "engine download failed - checked " .. #ENGINE_URLS .. " paths"
     end
     local got = crc32(body)
     if not got then return body, "engine, crc unavailable on this executor" end
