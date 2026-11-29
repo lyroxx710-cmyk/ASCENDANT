@@ -711,8 +711,22 @@ local P = {
     good    = Color3.fromRGB(80, 214, 130),
     bad     = Color3.fromRGB(244, 108, 108),
 }
-local FONT = Enum.Font.GothamMedium
-local FONTB = Enum.Font.GothamBold
+local function setp(obj, prop, value)
+    if value == nil then return end
+    pcall(function() obj[prop] = value end)
+end
+
+-- Fonts: GothamMedium is missing in some executor builds, so each name is
+-- tried in turn and a missing one simply leaves the default font.
+local function pickFont(names)
+    for _, n in ipairs(names) do
+        local ok, v = pcall(function() return Enum.Font[n] end)
+        if ok and v then return v end
+    end
+    return nil
+end
+local FONT  = pickFont({"GothamMedium", "Gotham", "SourceSans", "SourceSansRegular"})
+local FONTB = pickFont({"GothamBold", "Gotham", "SourceSansBold", "SourceSans"})
 
 local function corner(parent, r)
     local c = Instance.new("UICorner")
@@ -725,7 +739,7 @@ local function stroke(parent, color, thick, transparency)
     s.Color = color or P.line
     s.Thickness = thick or 1
     s.Transparency = transparency or 0
-    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    setp(s, "ApplyStrokeMode", Enum and Enum.ApplyStrokeMode and Enum.ApplyStrokeMode.Border)
     s.Parent = parent
     return s
 end
@@ -745,10 +759,10 @@ local function label(parent, txt, size, color, bold, x, y)
     l.Text = txt
     l.TextSize = size or 13
     l.TextColor3 = color or P.text
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.TextYAlignment = Enum.TextYAlignment.Center
+    setp(l, "TextXAlignment", Enum and Enum.TextXAlignment and Enum.TextXAlignment.Left)
+    setp(l, "TextYAlignment", Enum and Enum.TextYAlignment and Enum.TextYAlignment.Center)
     l.Size = UDim2.new(1, -(x or 0), 0, y or 18)
-    l.TextTruncate = Enum.TextTruncate.AtEnd
+    setp(l, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
     l.Parent = parent
     return l
 end
@@ -786,7 +800,7 @@ local function buildCards(grid, items, chosen, onPick)
         pic.Position = UDim2.fromOffset(8, 8)
         pic.BackgroundColor3 = P.bg
         pic.BorderSizePixel = 0
-        pic.ScaleType = Enum.ScaleType.Fit
+        setp(pic, "ScaleType", Enum and Enum.ScaleType and Enum.ScaleType.Fit)
         pic.Image = thumbFor(it.src) or ""
         pic.Parent = card
         corner(pic, 6)
@@ -808,7 +822,7 @@ local function buildCards(grid, items, chosen, onPick)
         nm.Text = it.name
         nm.TextSize = 12
         nm.TextColor3 = (it.name == chosen) and P.text or P.dim
-        nm.TextTruncate = Enum.TextTruncate.AtEnd
+        setp(nm, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
         nm.Size = UDim2.new(1, -16, 0, 16)
         nm.Position = UDim2.new(0, 8, 0, 108)
         nm.Parent = card
@@ -820,7 +834,7 @@ local function buildCards(grid, items, chosen, onPick)
             r.Text = it.rarity
             r.TextSize = 10
             r.TextColor3 = P.faint
-            r.TextTruncate = Enum.TextTruncate.AtEnd
+            setp(r, "TextTruncate", Enum and Enum.TextTruncate and Enum.TextTruncate.AtEnd)
             r.Size = UDim2.new(1, -16, 0, 14)
             r.Position = UDim2.new(0, 8, 0, 124)
             r.Parent = card
@@ -910,7 +924,7 @@ local function openPicker(title, items, chosen, onPick)
     scroll.ScrollBarThickness = 4
     scroll.ScrollBarImageColor3 = P.line
     scroll.CanvasSize = UDim2.new()
-    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    setp(scroll, "AutomaticCanvasSize", Enum and Enum.AutomaticSize and Enum.AutomaticSize.Y)
     scroll.Size = UDim2.new(1, -40, 1, -84)
     scroll.Position = UDim2.fromOffset(20, 64)
     scroll.Parent = win
@@ -918,7 +932,7 @@ local function openPicker(title, items, chosen, onPick)
     local grid = Instance.new("UIGridLayout")
     grid.CellSize = UDim2.fromOffset(124, 144)
     grid.CellPadding = UDim2.fromOffset(10, 10)
-    grid.SortOrder = Enum.SortOrder.LayoutOrder
+    setp(grid, "SortOrder", Enum and Enum.SortOrder and Enum.SortOrder.LayoutOrder)
     grid.Parent = scroll
 
     local pool = items
@@ -1206,7 +1220,10 @@ Window:AddToggle(SetTab, "Thumbnails", "Off saves bandwidth and memory", Cfg.ima
     saveSettings()
 end)
 
-Window:AddKeybind(SetTab, "Show / hide", "Toggles the window", Enum.KeyCode.RightShift, function() end)
+pcall(function()
+    local kc = Enum and Enum.KeyCode and Enum.KeyCode.RightShift
+    Window:AddKeybind(SetTab, "Show / hide", "Toggles the window", kc, function() end)
+end)
 
 Window:AddButton(SetTab, "Reload lists", "Download the weapon and skin list again", function()
     toast("Reloading lists...", "ok")
