@@ -481,7 +481,7 @@ end
 local Cfg = {
     toggle = 0xA1, accent = "568cff", autoapply = true,
     safe = false, panic = nil, mouseOffset = 0,
-    strictEngine = true, notify = true,
+    strictEngine = false, notify = true,
 }
 
 local function loadSettings()
@@ -504,7 +504,7 @@ local function loadSettings()
     end
     Cfg.autoapply    = body:match("autoapply%s*=%s*1") == "1"
     Cfg.safe         = body:match("safe%s*=%s*1") == "1"
-    Cfg.strictEngine = body:match("strictengine%s*=%s*1") ~= "0"
+    Cfg.strictEngine = body:match("strictengine%s*=%s*1") == "1"
     Cfg.notify       = body:match("notify%s*=%s*0") ~= "0"
     return true
 end
