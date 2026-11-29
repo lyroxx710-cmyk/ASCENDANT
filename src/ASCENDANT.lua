@@ -1075,8 +1075,8 @@ local Fluent
 local function bootUI()
     local body, used
     for _, url in ipairs(UI_URLS) do
-        local ok, got = pcall(function() return game:HttpGet(url) end)
-        if ok and type(got) == "string" and #got > 20000 then
+        local got = fetch(url)
+        if type(got) == "string" and #got > 20000 then
             body, used = got, url
             break
         end
