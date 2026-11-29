@@ -1,15 +1,11 @@
--- PRISM -- RIVALS cosmetics window, one config, one pinned engine loader
--- 1.0.0
+-- PRISM -- RIVALS cosmetics window
+-- v1.0.1
 --
--- Takes from PRISM v5.17.3: verified writes (backup -> write -> readback ->
--- rollback), strict value validation, staged pick queue.
--- Takes from the drawn GUI: crash trail, crash-aware safe-mode auto-apply,
--- 10-deep history, 5 loadouts, RSC1 share codes, conflict guard.
--- Adds: engine loaded local-first with a CRC32 pin (trust on first use).
--- Leaves out on purpose: Device spoof, writeLuaString sound preview,
--- avatar 3D apply.
+-- X unloads the script instead of hiding the window.
+-- Skin tiles now show the site's thumbnails, with a bounded download queue
+-- and a disk cache. Hover, selection and the open animation are interpolated.
 
-local VERSION   = "1.0.0"
+local VERSION   = "1.0.1"
 local FILE      = "rivals_config.lua"
 local BACKUP    = "rivals_config.backup.lua"
 local SETTINGS  = "prism_settings.txt"
@@ -17,6 +13,7 @@ local HISTORY   = "prism_history.txt"
 local CRUMB     = "prism_crash.txt"
 local PINFILE   = "prism_engine_pin.txt"
 local LOADOUT   = "prism_loadout_"
+local CACHEDIR  = "prism_cache"
 local LOADOUTS  = 5
 local HISTORY_N = 10
 local HSEP      = "--@@ "
@@ -32,9 +29,10 @@ local SITE       = "https://martinikaws.github.io/rivals-skins/"
 
 local ACCENTS = {"568cff","8b5cf6","ec4899","ef4444","f97316","eab308","22c55e","14b8a6","06b6d4","e5e7eb"}
 
-local PAD   = 12
-local TITLE = 57
-local TILE_W, TILE_H = 104, 60
+local PAD, GAP = 14, 10
+local TILE_W, TILE_H = 116, 118
+local IMG_MAX = 180          -- pictures held in memory before the cache is trimmed
+local IMG_DECODE_GAP = 0.06  -- seconds between image uploads to the GPU
 
 local SLOT_MAP = {}
 for slot, names in pairs({
@@ -49,7 +47,8 @@ for slot, names in pairs({
     for _, n in ipairs(names) do SLOT_MAP[n] = slot end
 end
 local SLOT_ORDER  = {"Primary","Secondary","Melee","Utility","Other"}
-local SLOT_LABELS = {All = "All", Primary = "Prim", Secondary = "Seco", Melee = "Melee", Utility = "Util", Other = "Other"}
+local SLOT_LABELS = {All = "All", Primary = "Primary", Secondary = "Secondary",
+                     Melee = "Melee", Utility = "Utility", Other = "Other"}
 
 local KEY_NAMES = {
     [0x08]="Backspace",[0x09]="Tab",[0x0D]="Enter",[0x14]="CapsLock",[0x20]="Space",
@@ -78,7 +77,7 @@ local TOKEN = {}
 _G.__PRISM_TOKEN = TOKEN
 
 -- ---------------------------------------------------------------------------
--- 1. colour
+-- colour
 -- ---------------------------------------------------------------------------
 
 local function hexColor(hex, fallback)
@@ -90,15 +89,42 @@ local function hexColor(hex, fallback)
     return Color3.fromRGB(r, g, b)
 end
 
-local function mixColor(a, b, t)
+local function mix(a, b, t)
     t = math.max(0, math.min(1, t))
     return Color3.new(a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t)
 end
 
-local function lighten(c, t) return mixColor(c, Color3.new(1, 1, 1), t) end
+local T = {
+    bg      = Color3.fromRGB(11, 12, 16),
+    surf    = Color3.fromRGB(17, 19, 25),
+    surf2   = Color3.fromRGB(23, 26, 34),
+    surf3   = Color3.fromRGB(31, 35, 45),
+    line    = Color3.fromRGB(38, 43, 54),
+    lineHot = Color3.fromRGB(56, 63, 78),
+    text    = Color3.fromRGB(232, 235, 242),
+    dim     = Color3.fromRGB(147, 155, 175),
+    faint   = Color3.fromRGB(92, 100, 122),
+    good    = Color3.fromRGB(74, 222, 128),
+    bad     = Color3.fromRGB(248, 113, 113),
+    warn    = Color3.fromRGB(250, 204, 21),
+    accent    = Color3.fromRGB(86, 140, 255),
+    accentHot = Color3.fromRGB(110, 158, 255),
+    accentDim = Color3.fromRGB(30, 42, 70),
+    onAccent  = Color3.fromRGB(255, 255, 255),
+}
+
+local function applyAccent(hex)
+    local c = hexColor(hex, Color3.fromRGB(86, 140, 255))
+    T.accent    = c
+    T.accentHot = mix(c, Color3.new(1, 1, 1), 0.16)
+    T.accentDim = mix(c, T.bg, 0.78)
+    local lum = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
+    T.onAccent = lum > 0.62 and Color3.fromRGB(16, 18, 24) or Color3.fromRGB(255, 255, 255)
+end
+applyAccent("568cff")
 
 -- ---------------------------------------------------------------------------
--- 2. config model
+-- config model
 -- ---------------------------------------------------------------------------
 
 local function lines(s)
@@ -148,6 +174,7 @@ local S = {
     queue = {},
     inputs = {}, scroll = {},
     log = {},
+    closeRequested = false,
 }
 
 local history_push
@@ -346,7 +373,7 @@ local function saveConfig()
 end
 
 -- ---------------------------------------------------------------------------
--- 3. history, loadouts, share codes
+-- history, loadouts, share codes
 -- ---------------------------------------------------------------------------
 
 local H = {}
@@ -475,13 +502,13 @@ function H.decode(t)
 end
 
 -- ---------------------------------------------------------------------------
--- 4. settings
+-- settings
 -- ---------------------------------------------------------------------------
 
 local Cfg = {
     toggle = 0xA1, accent = "568cff", autoapply = true,
     safe = false, panic = nil, mouseOffset = 0,
-    strictEngine = false, notify = true,
+    strictEngine = false, notify = true, images = true,
 }
 
 local function loadSettings()
@@ -506,19 +533,21 @@ local function loadSettings()
     Cfg.safe         = body:match("safe%s*=%s*1") == "1"
     Cfg.strictEngine = body:match("strictengine%s*=%s*1") == "1"
     Cfg.notify       = body:match("notify%s*=%s*0") ~= "0"
+    Cfg.images       = body:match("images%s*=%s*0") ~= "0"
     return true
 end
 
 local function saveSettings()
     pcall(writefile, SETTINGS, string.format(
-        "toggle=%d\npanic=%d\naccent=%s\nautoapply=%d\nsafe=%d\nstrictengine=%d\nnotify=%d\nmouseoffset=%d\n",
+        "toggle=%d\npanic=%d\naccent=%s\nautoapply=%d\nsafe=%d\nstrictengine=%d\nnotify=%d\nimages=%d\nmouseoffset=%d\n",
         Cfg.toggle, Cfg.panic or 0, Cfg.accent,
         Cfg.autoapply and 1 or 0, Cfg.safe and 1 or 0,
-        Cfg.strictEngine and 1 or 0, Cfg.notify and 1 or 0, Cfg.mouseOffset))
+        Cfg.strictEngine and 1 or 0, Cfg.notify and 1 or 0,
+        Cfg.images and 1 or 0, Cfg.mouseOffset))
 end
 
 -- ---------------------------------------------------------------------------
--- 5. crash trail
+-- crash trail
 -- ---------------------------------------------------------------------------
 
 local function crumb(step)
@@ -554,7 +583,7 @@ local function crashedStep()
 end
 
 -- ---------------------------------------------------------------------------
--- 6. engine
+-- engine
 -- ---------------------------------------------------------------------------
 
 local b32 = rawget(_G, "bit32")
@@ -604,18 +633,18 @@ local function engineSource()
         return nil, "engine download failed"
     end
     local got = crc32(body)
-    if not got then return body, "remote, unpinned (bit32 unavailable)" end
+    if not got then return body, "remote, unpinned" end
     got = hex8(got)
     local pin = isfile(PINFILE) and readfile(PINFILE) or nil
     pin = type(pin) == "string" and trim(pin):match("^(%x%x%x%x%x%x%x%x)") or nil
     if not pin then
         pcall(writefile, PINFILE, got .. "\n")
-        return body, "remote, pinned " .. got
+        return body, "pinned " .. got
     end
     if pin ~= got then
         return nil, "engine CRC changed: pinned " .. pin .. ", got " .. got
     end
-    return body, "remote, pin " .. got
+    return body, "pin " .. got
 end
 
 local function weaponsFolder()
@@ -733,7 +762,7 @@ local function applyConfig(panic)
 end
 
 -- ---------------------------------------------------------------------------
--- 7. catalog
+-- catalog
 -- ---------------------------------------------------------------------------
 
 local Cat = {weapons = {}, skins = {}, info = {}, loaded = false}
@@ -762,7 +791,7 @@ local function loadCatalog()
                     if type(skin) == "string" and skin ~= "Standard" and skin ~= "Default" then
                         names[#names + 1] = skin
                     end
-                    if type(d) == "table" then
+                    if type(d) == "table" and type(d.src) == "string" then
                         info[weapon][skin] = {src = d.src, rarity = d.rarity}
                     end
                 end
@@ -776,39 +805,124 @@ local function loadCatalog()
         if not S.weapon or not skins[S.weapon] then S.weapon = weapons[1] end
         local n = 0
         for _, v in pairs(skins) do n = n + #v end
-        setStatus(true, "%d weapons, %d skins loaded", #weapons, n)
+        setStatus(true, "%d weapons, %d skins", #weapons, n)
     end)
 end
 
 -- ---------------------------------------------------------------------------
--- 8. drawing
+-- images
+-- ---------------------------------------------------------------------------
+
+local IMG = {data = {}, state = {}, queue = {}, running = false, decodeAt = 0,
+             objects = {}, drawn = {}, order = {}}
+
+local function imgPath(src)
+    return CACHEDIR .. "/" .. tostring(src):gsub("[^%w%-_%.]", "_")
+end
+
+local function imgLoad(src)
+    local cached = imgPath(src)
+    if isfile(cached) then
+        local ok, body = pcall(readfile, cached)
+        if ok and type(body) == "string" and #body > 64 then return body end
+    end
+    local body = fetch(src:find("^https?://") and src or (SITE .. src))
+    if type(body) ~= "string" or body:sub(2, 4) ~= "PNG" then return nil end
+    pcall(writefile, cached, body)
+    return body
+end
+
+local function imgRequest(src)
+    local st = IMG.state[src]
+    if st then return st end
+    IMG.state[src] = "queued"
+    IMG.queue[#IMG.queue + 1] = src
+    if not IMG.running then
+        IMG.running = true
+        pcall(makefolder, CACHEDIR)
+        task.spawn(function()
+            while #IMG.queue > 0 and _G.__PRISM_TOKEN == TOKEN do
+                local s = table.remove(IMG.queue)   -- newest first
+                local ok, body = pcall(imgLoad, s)
+                IMG.data[s] = ok and body or nil
+                IMG.state[s] = IMG.data[s] and "ok" or "failed"
+                if IMG.data[s] then
+                    IMG.order[#IMG.order + 1] = s
+                    while #IMG.order > IMG_MAX do
+                        local old = table.remove(IMG.order, 1)
+                        IMG.data[old], IMG.state[old] = nil, nil
+                    end
+                end
+                task.wait(0.02)
+            end
+            IMG.running = false
+        end)
+    end
+    return IMG.state[src]
+end
+
+local function imgDraw(src, x, y, w, h, z, key)
+    if not Cfg.images or not src then return false end
+    local st = imgRequest(src)
+    if st ~= "ok" then return false end
+    key = key or src
+    local slot = IMG.objects[key]
+    if not slot or slot.path ~= src then
+        if Busy.on or upstreamBusy() or tick() < IMG.decodeAt then return false end
+        IMG.decodeAt = tick() + IMG_DECODE_GAP
+        if slot then pcall(function() slot.obj:Remove() end) end
+        local obj = Drawing.new("Image")
+        obj.Visible = false
+        local ok = pcall(function() obj.Data = IMG.data[src] end)
+        if not ok then
+            pcall(function() obj:Remove() end)
+            IMG.objects[key], IMG.state[src] = nil, "failed"
+            return false
+        end
+        slot = {obj = obj, cache = {}, path = src}
+        IMG.objects[key] = slot
+    end
+    local o, c = slot.obj, slot.cache
+    if c.px ~= x or c.py ~= y then
+        c.px, c.py = x, y
+        pcall(function() o.Position = Vector2.new(x, y) end)
+    end
+    if c.pw ~= w or c.ph ~= h then
+        c.pw, c.ph = w, h
+        pcall(function() o.Size = Vector2.new(w, h) end)
+    end
+    if c.z ~= z then c.z = z; pcall(function() o.ZIndex = z end) end
+    if not c.Visible then c.Visible = true; pcall(function() o.Visible = true end) end
+    IMG.drawn[key] = slot
+    return true
+end
+
+local function imgFlush()
+    for key, slot in pairs(IMG.objects) do
+        if not IMG.drawn[key] and slot.cache.Visible then
+            slot.cache.Visible = false
+            pcall(function() slot.obj.Visible = false end)
+        end
+    end
+    IMG.drawn = {}
+end
+
+local function imgWipe()
+    for _, slot in pairs(IMG.objects) do
+        pcall(function() slot.obj.Visible = false; slot.obj:Remove() end)
+    end
+    IMG.objects, IMG.drawn = {}, {}
+end
+
+-- ---------------------------------------------------------------------------
+-- drawing
 -- ---------------------------------------------------------------------------
 
 local FONT   = (Drawing.Fonts and (Drawing.Fonts.System or Drawing.Fonts.UI)) or 0
 local FONT_B = (Drawing.Fonts and (Drawing.Fonts.SystemBold or Drawing.Fonts.System)) or FONT
 
-local COL = {
-    bg = Color3.fromRGB(14, 15, 20), panel = Color3.fromRGB(21, 23, 30),
-    card = Color3.fromRGB(28, 31, 39), hot = Color3.fromRGB(37, 41, 52),
-    line = Color3.fromRGB(45, 49, 61), text = Color3.fromRGB(228, 231, 238),
-    dim = Color3.fromRGB(140, 146, 162), faint = Color3.fromRGB(88, 94, 110),
-    good = Color3.fromRGB(86, 214, 124), bad = Color3.fromRGB(240, 94, 94),
-    accent = Color3.fromRGB(86, 140, 255), accentHot = Color3.fromRGB(120, 165, 255),
-    accentDim = Color3.fromRGB(38, 52, 84), onAccent = Color3.fromRGB(255, 255, 255),
-}
-
-local function applyAccent(hex)
-    local c = hexColor(hex, Color3.fromRGB(86, 140, 255))
-    COL.accent    = c
-    COL.accentHot = lighten(c, 0.14)
-    COL.accentDim = mixColor(c, Color3.fromRGB(12, 14, 20), 0.62)
-    local lum = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
-    COL.onAccent = lum > 0.62 and Color3.fromRGB(18, 20, 26) or Color3.fromRGB(255, 255, 255)
-end
-applyAccent("568cff")
-
-local POOL, CACHE, USED = {sq = {}, tx = {}}, {sq = {}, tx = {}}, {sq = 0, tx = 0}
-local KINDS = {sq = "Square", tx = "Text"}
+local POOL, CACHE, USED = {sq = {}, tx = {}, ln = {}}, {sq = {}, tx = {}, ln = {}}, {sq = 0, tx = 0, ln = 0}
+local KINDS = {sq = "Square", tx = "Text", ln = "Line"}
 
 local function take(kind)
     local i = USED[kind] + 1
@@ -837,15 +951,48 @@ local function place(o, c, k, x, y)
     end
 end
 
+local function place2(o, c, ax, ay, bx, by)
+    if c.ax ~= ax or c.ay ~= ay then
+        c.ax, c.ay = ax, ay
+        pcall(function() o.From = Vector2.new(ax, ay) end)
+    end
+    if c.bx ~= bx or c.by ~= by then
+        c.bx, c.by = bx, by
+        pcall(function() o.To = Vector2.new(bx, by) end)
+    end
+end
+
 local function rect(x, y, w, h, color, z, radius)
     if w <= 0 or h <= 0 then return end
     local o, c = take("sq")
     place(o, c, "Position", x, y)
     place(o, c, "Size", w, h)
-    put(o, c, "Color", color or COL.card)
+    put(o, c, "Color", color or T.surf2)
     put(o, c, "Filled", true)
     put(o, c, "Corner", radius or 0)
     put(o, c, "ZIndex", z or 1)
+    put(o, c, "Visible", true)
+end
+
+local function stroke(x, y, w, h, color, z, radius, thick)
+    if w <= 0 or h <= 0 then return end
+    local o, c = take("sq")
+    place(o, c, "Position", x, y)
+    place(o, c, "Size", w, h)
+    put(o, c, "Color", color or T.line)
+    put(o, c, "Filled", false)
+    put(o, c, "Thickness", thick or 1)
+    put(o, c, "Corner", radius or 0)
+    put(o, c, "ZIndex", z or 1)
+    put(o, c, "Visible", true)
+end
+
+local function line(ax, ay, bx, by, color, z, thick)
+    local o, c = take("ln")
+    place2(o, c, ax, ay, bx, by)
+    put(o, c, "Color", color or T.line)
+    put(o, c, "Thickness", thick or 1)
+    put(o, c, "ZIndex", z or 5)
     put(o, c, "Visible", true)
 end
 
@@ -857,14 +1004,26 @@ local function text(s, x, y, color, size, z, bold, center)
     put(o, c, "Text", s)
     put(o, c, "Size", size)
     put(o, c, "Font", bold and FONT_B or FONT)
-    put(o, c, "Color", color or COL.text)
+    put(o, c, "Color", color or T.text)
     put(o, c, "ZIndex", z or 5)
     put(o, c, "Center", center and true or false)
     place(o, c, "Position", math.floor(x), math.floor(y))
     put(o, c, "Visible", true)
 end
 
-local function beginFrame() USED.sq, USED.tx = 0, 0 end
+local FRAME_DT = 0.016
+local HOVER = {}
+
+local function hover(id, on, speed)
+    local v = HOVER[id] or 0
+    v = v + ((on and 1 or 0) - v) * math.min(1, FRAME_DT * (speed or 16))
+    HOVER[id] = v
+    return v
+end
+
+local function beginFrame()
+    USED.sq, USED.tx, USED.ln = 0, 0, 0
+end
 
 local function endFrame()
     for kind, list in pairs(POOL) do
@@ -885,6 +1044,7 @@ local function wipe()
         for _, o in ipairs(list) do pcall(function() o.Visible = false; o:Remove() end) end
         POOL[kind], CACHE[kind], USED[kind] = {}, {}, 0
     end
+    imgWipe()
     if Measurer then pcall(function() Measurer:Remove() end) Measurer = nil end
 end
 
@@ -937,7 +1097,7 @@ local function fit(s, room, size, bold)
 end
 
 -- ---------------------------------------------------------------------------
--- 9. input
+-- input
 -- ---------------------------------------------------------------------------
 
 local M = {x = -1, y = -1, down = false, press = false, release = false,
@@ -1029,48 +1189,59 @@ local function typeInto(id)
 end
 
 -- ---------------------------------------------------------------------------
--- 10. widgets
+-- widgets
 -- ---------------------------------------------------------------------------
+
+local function card(x, y, w, h, radius, fill, borderColor)
+    if w <= 0 or h <= 0 then return end
+    rect(x, y, w, h, fill or T.surf, 2, radius or 8)
+    if borderColor then stroke(x, y, w, h, borderColor, 3, radius or 8) end
+end
 
 local function textbox(id, x, y, w, h, hint)
     local on = focus == id
-    rect(x, y, w, h, on and COL.hot or COL.card, 3, 5)
-    rect(x, y + h - 1, w, 1, on and COL.accent or COL.line, 4)
+    local hv = hover("tb:" .. id, over(x, y, w, h))
+    card(x, y, w, h, 6, mix(T.surf2, T.surf3, hv), on and T.accent or mix(T.line, T.lineHot, hv))
     local v = S.inputs[id] or ""
     local shown = (v == "" and not on) and (hint or "") or (v .. (on and "|" or ""))
-    text(fit(shown, w - 14, 12), x + 7, y + math.floor((h - 12) / 2),
-        (v == "" and not on) and COL.faint or COL.text, 12, 5)
+    text(fit(shown, w - 20, 12), x + 10, y + math.floor((h - 12) / 2),
+        (v == "" and not on) and T.faint or T.text, 12, 5)
     if clicked(x, y, w, h) then focus = id end
     return v
 end
 
-local function button(x, y, w, h, label, primary, disabled)
+local function button(id, x, y, w, h, label, primary, disabled)
     label = tostring(label or "")
-    local hot = (not disabled) and over(x, y, w, h)
-    rect(x, y, w, h, primary and (hot and COL.accentHot or COL.accent)
-        or (hot and COL.hot or COL.card), 3, 5)
-    if not primary then rect(x, y + h - 1, w, 1, COL.line, 4) end
-    text(fit(label, w - 12, 12), x + w / 2, y + math.floor((h - 12) / 2),
-        disabled and COL.faint or (primary and COL.onAccent or COL.text), 12, 6, primary, true)
+    local on = (not disabled) and over(x, y, w, h)
+    local hv = hover("btn:" .. id, on)
+    local fill
+    if primary then
+        fill = mix(T.accent, T.accentHot, hv)
+    else
+        fill = mix(T.surf2, T.surf3, hv)
+    end
+    if disabled then fill = T.surf end
+    card(x, y, w, h, 6, fill, primary and nil or mix(T.line, T.lineHot, hv))
+    local col = disabled and T.faint or (primary and T.onAccent or mix(T.dim, T.text, hv))
+    text(fit(label, w - 14, 12), x + w / 2, y + math.floor((h - 12) / 2), col, 12, 6, primary, true)
     return (not disabled) and clicked(x, y, w, h)
 end
 
-local function seg(x, y, w, h, labels, at)
+local function seg(id, x, y, w, h, labels, at, size)
     if not labels or #labels == 0 then return nil end
-    rect(x, y, w, h, COL.panel, 3, 6)
+    size = size or 12
+    rect(x, y, w, h, T.surf, 3, 7)
     local each, pick = w / #labels, nil
+    local selX = x + (at - 1) * each
+    rect(selX + 2, y + 2, each - 4, h - 4, T.surf3, 4, 6)
     for i, l in ipairs(labels) do
-        l = tostring(l)
         local bx = x + (i - 1) * each
-        if i == at then
-            rect(bx + 2, y + 2, each - 4, h - 4, COL.card, 4, 4)
-            rect(bx + each * 0.3, y + h - 3, each * 0.4, 1, COL.accent, 5)
-        end
-        local size = 12
-        local room = each - 10
-        while size > 8 and measure(l, size, i == at) > room do size = size - 1 end
-        text(l, bx + each / 2, y + math.floor((h - size) / 2),
-            i == at and COL.text or COL.dim, size, 6, i == at, true)
+        local on = over(bx, y, each, h)
+        local hv = hover("seg:" .. id .. ":" .. i, on and i ~= at)
+        local s = size
+        while s > 9 and measure(tostring(l), s, i == at) > each - 12 do s = s - 1 end
+        text(tostring(l), bx + each / 2, y + math.floor((h - s) / 2),
+            i == at and T.text or mix(T.faint, T.dim, hv), s, 6, i == at, true)
         if clicked(bx, y, each, h) then pick = i end
     end
     return pick
@@ -1080,7 +1251,7 @@ local function scroller(id, x, y, w, h, total, visible)
     local maxFirst = math.max(0, total - visible)
     local s = S.scroll[id] or {first = 0}
     S.scroll[id] = s
-    if M.wheel ~= 0 and over(x, y, w, h) then
+    if M.wheel ~= 0 and over(x, y, w + 14, h) then
         s.first = math.floor(s.first - M.wheel * 3)
         M.wheel = 0
     end
@@ -1096,11 +1267,11 @@ local function scroller(id, x, y, w, h, total, visible)
     end
     s.first = math.max(0, math.min(maxFirst, s.first))
     if maxFirst > 0 then
-        local bx = x + w + 2
-        local bh = math.max(18, h * visible / total)
+        local bx = x + w + 6
+        local bh = math.max(20, h * visible / total)
         local by = y + (h - bh) * s.first / maxFirst
-        rect(bx, y, 5, h, COL.card, 3, 3)
-        rect(bx, by, 5, bh, COL.dim, 4, 3)
+        rect(bx, y, 4, h, T.surf, 3, 2)
+        rect(bx, by, 4, bh, over(bx - 4, y, 12, h) and T.dim or T.faint, 4, 2)
     end
     return s.first
 end
@@ -1108,7 +1279,7 @@ end
 local function resetScroll(id) S.scroll[id] = {first = 0} end
 
 -- ---------------------------------------------------------------------------
--- 11. picks
+-- picks
 -- ---------------------------------------------------------------------------
 
 local function pickSkin(weapon, skin)
@@ -1128,12 +1299,6 @@ local function pickCos(kind, owned, target)
     end
 end
 
-local function queueCount()
-    local n = 0
-    for _, set in pairs(S.queue) do for _ in pairs(set) do n = n + 1 end end
-    return n
-end
-
 local function swapCount(weapon)
     local n = 0
     for _ in pairs(S.swaps[weapon] or {}) do n = n + 1 end
@@ -1141,52 +1306,66 @@ local function swapCount(weapon)
 end
 
 -- ---------------------------------------------------------------------------
--- 12. pages
+-- tiles
 -- ---------------------------------------------------------------------------
 
-local TABS = {"Skins", "Cosmetics", "Extras", "Library", "Settings"}
-
 local function tileGrid(id, x, y, w, h, items, isSel, cols)
-    cols = cols or math.max(1, math.floor((w + 6) / (TILE_W + 6)))
-    local visRows = math.max(1, math.floor((h + 6) / (TILE_H + 6)))
+    cols = cols or math.max(2, math.floor((w + GAP) / (TILE_W + GAP)))
+    local visRows = math.max(1, math.floor((h + GAP) / (TILE_H + GAP)))
     local rows = math.max(1, math.ceil(#items / cols))
-    local first = scroller(id, x, y, w - 8, h, rows, visRows)
-    local inner = w - 8
-    local gap = cols > 1 and (inner - cols * TILE_W) / (cols - 1) or 0
+    local first = scroller(id, x, y, w, h, rows, visRows)
+    local gap = cols > 1 and (w - cols * TILE_W) / (cols - 1) or 0
     local picked
     for r = first, math.min(rows - 1, first + visRows - 1) do
         for c = 0, cols - 1 do
             local it = items[r * cols + c + 1]
-            local ty = y + (r - first) * (TILE_H + 6)
-            if it and ty + TILE_H <= y + h then
+            local ty = y + (r - first) * (TILE_H + GAP)
+            if it and ty + TILE_H <= y + h + 1 then
                 local tx = x + c * (TILE_W + gap)
                 local sel = isSel(it)
-                local hot = over(tx, ty, TILE_W, TILE_H)
-                rect(tx, ty, TILE_W, TILE_H, hot and COL.hot or COL.card, 3, 6)
-                if sel then
-                    rect(tx, ty, TILE_W, 2, COL.accent, 6)
-                    rect(tx, ty, 2, TILE_H, COL.accent, 6)
+                local on = over(tx, ty, TILE_W, TILE_H)
+                local hv = hover("tile:" .. id .. ":" .. tostring(it.name), on)
+                local fill = sel and mix(T.surf3, T.accentDim, 0.55) or mix(T.surf2, T.surf3, hv)
+                card(tx, ty, TILE_W, TILE_H, 8, fill)
+                if sel then stroke(tx, ty, TILE_W, TILE_H, T.accent, 6, 8) end
+
+                local ix, iy, iw, ih = tx + 8, ty + 8, TILE_W - 16, TILE_H - 42
+                rect(ix, iy, iw, ih, T.surf, 4, 6)
+                if it.src and imgDraw(it.src, ix, iy, iw, ih, 4, "tile:" .. id .. ":" .. tostring(it.name)) then
+                    -- picture is up
+                elseif it.none then
+                    line(ix + iw / 2 - 9, iy + ih / 2, ix + iw / 2 + 9, iy + ih / 2, T.faint, 6, 2)
+                else
+                    text("...", ix + iw / 2, iy + ih / 2 - 6, T.faint, 12, 6, false, true)
                 end
-                local name = fit(it.name, TILE_W - 14, 12, sel)
-                local ny = it.sub and (ty + 16) or (ty + math.floor((TILE_H - 12) / 2))
-                text(name, tx + TILE_W / 2, ny, sel and COL.text or COL.dim, 12, 5, sel, true)
+
+                text(fit(it.name, TILE_W - 16, 12, sel), tx + TILE_W / 2, ty + TILE_H - 28,
+                    sel and T.text or T.dim, 12, 6, sel, true)
                 if it.sub then
-                    text(fit(it.sub, TILE_W - 14, 10), tx + TILE_W / 2, ty + 32, COL.faint, 10, 5, false, true)
+                    text(fit(it.sub, TILE_W - 16, 10), tx + TILE_W / 2, ty + TILE_H - 14, T.faint, 10, 6, false, true)
                 end
                 if clicked(tx, ty, TILE_W, TILE_H) then picked = it end
             end
         end
     end
-    if #items == 0 then text("Nothing here yet.", x + 4, y + 6, COL.faint, 12, 5) end
+    if #items == 0 then
+        text("Nothing here yet", x + 4, y + 8, T.faint, 12, 5)
+    end
     return picked
 end
 
-local function drawSkins(x, y, w, h)
-    rect(x, y, w, h, COL.panel, 2, 8)
+-- ---------------------------------------------------------------------------
+-- pages
+-- ---------------------------------------------------------------------------
 
-    local leftW = math.min(300, math.floor(w * 0.38))
-    local rightX = x + leftW + PAD
-    local rightW = w - leftW - PAD * 2
+local TABS = {"Skins", "Cosmetics", "Extras", "Library", "Settings"}
+
+local function drawSkins(x, y, w, h)
+    local leftW = math.min(300, math.floor(w * 0.36))
+    local rightX = x + leftW + GAP
+    local rightW = w - leftW - GAP
+
+    card(x, y, leftW, h, 10, T.surf)
 
     local tabs, at = {"All"}, 1
     for _, slot in ipairs(SLOT_ORDER) do
@@ -1202,13 +1381,13 @@ local function drawSkins(x, y, w, h)
         labels[i] = SLOT_LABELS[t] or t
         if t == S.slotTab then at = i end
     end
-    local pick = seg(x + PAD, y + PAD, leftW - PAD * 2, 26, labels, at)
+    local pick = seg("slot", x + 10, y + 10, leftW - 20, 26, labels, at, 11)
     if pick and tabs[pick] ~= tabs[at] then
         S.slotTab = tabs[pick]
         resetScroll("weapons")
     end
 
-    textbox("weaponSearch", x + PAD, y + 46, leftW - PAD * 2, 26, "Search weapons...")
+    textbox("weaponSearch", x + 10, y + 44, leftW - 20, 28, "Search weapons...")
     local q = (S.inputs.weaponSearch or ""):lower()
     local list = {}
     for _, wp in ipairs(Cat.weapons) do
@@ -1219,47 +1398,53 @@ local function drawSkins(x, y, w, h)
             list[#list + 1] = {
                 name = wp,
                 sub = cur or (n > 0 and (n .. (n == 1 and " swap" or " swaps")) or nil),
+                src = (cur and Cat.info[wp] and Cat.info[wp][cur] and Cat.info[wp][cur].src) or nil,
             }
         end
     end
 
-    local ROW = 34
-    local listX, listY = x + PAD, y + 80
-    local listW, listH = leftW - PAD * 2, h - 92
+    local ROW = 42
+    local listX, listY = x + 8, y + 80
+    local listW, listH = leftW - 16, h - 92
     local vis = math.max(1, math.floor(listH / ROW))
-    local first = scroller("weapons", listX, listY, listW - 8, listH, #list, vis)
+    local first = scroller("weapons", listX, listY, listW - 6, listH, #list, vis)
     for i = first + 1, math.min(#list, first + vis) do
         local it = list[i]
         local ry = listY + (i - first - 1) * ROW
-        if ry + ROW - 4 <= listY + listH then
+        if ry + ROW - 6 <= listY + listH then
             local sel = S.weapon == it.name
-            rect(listX, ry, listW - 8, ROW - 4, sel and COL.hot or COL.panel, 3, 5)
-            if sel then rect(listX, ry + 5, 2, ROW - 14, COL.accent, 4) end
-            local ty = it.sub and (ry + 4) or (ry + math.floor((ROW - 4 - 12) / 2))
-            text(fit(it.name, listW - 26, 12, sel), listX + 10, ty, sel and COL.text or COL.dim, 12, 5, sel)
-            if it.sub then
-                text(fit(it.sub, listW - 26, 10), listX + 10, ry + 18, COL.faint, 10, 5)
+            local on = over(listX, ry, listW - 6, ROW - 6)
+            local hv = hover("wrow:" .. it.name, on and not sel)
+            rect(listX, ry, listW - 6, ROW - 6, sel and T.surf3 or mix(T.surf, T.surf2, hv), 3, 7)
+            if sel then rect(listX, ry + 8, 2, ROW - 22, T.accent, 5, 1) end
+            local bx, by, bs = listX + 8, ry + 6, ROW - 18
+            rect(bx, by, bs, bs, T.surf, 4, 5)
+            if not (it.src and imgDraw(it.src, bx, by, bs, bs, 4, "wrow:" .. it.name)) then
+                text(string.sub(it.name, 1, 1), bx + bs / 2, by + bs / 2 - 6, T.faint, 11, 6, true, true)
             end
-            if clicked(listX, ry, listW - 8, ROW - 4) then
+            text(fit(it.name, listW - bs - 30, 12, sel), bx + bs + 10, ry + (it.sub and 6 or 9),
+                sel and T.text or T.dim, 12, 5, sel)
+            if it.sub then
+                text(fit(it.sub, listW - bs - 30, 10), bx + bs + 10, ry + 20, sel and T.accent or T.faint, 10, 5)
+            end
+            if clicked(listX, ry, listW - 6, ROW - 6) then
                 S.weapon = it.name
                 resetScroll("skins")
             end
         end
     end
     if #list == 0 then
-        text(Cat.loaded and "No weapon matches." or "Loading the list...",
-            listX + 4, listY + 8, COL.faint, 12, 5)
+        text(Cat.loaded and "No weapon matches" or "Loading...", listX + 6, listY + 10, T.faint, 12, 5)
     end
 
-    rect(rightX, y, rightW, h, COL.card, 3, 8)
+    card(rightX, y, rightW, h, 10, T.surf)
     if not S.weapon then
-        text("Pick a weapon on the left.", rightX + 14, y + 16, COL.dim, 12, 5)
+        text("Pick a weapon on the left", rightX + 16, y + 18, T.dim, 12, 5)
         return
     end
-    text(fit(S.weapon, rightW - 150, 14, true), rightX + 14, y + 12, COL.text, 14, 6, true)
-    textbox("skinSearch", rightX + 14, y + 38, rightW - 28, 26, "Search skins...")
-    local mp = seg(rightX + 14, y + 72, math.min(rightW - 28, 200), 26,
-        {"Switch", "Swap"}, S.mode == "Switch" and 1 or 2)
+    text(fit(S.weapon, rightW - 170, 15, true), rightX + 16, y + 14, T.text, 15, 6, true)
+    textbox("skinSearch", rightX + 16, y + 40, rightW - 32, 28, "Search skins...")
+    local mp = seg("mode", rightX + 16, y + 76, 180, 26, {"Switch", "Swap"}, S.mode == "Switch" and 1 or 2, 11)
     if mp then
         S.mode = mp == 1 and "Switch" or "Swap"
         resetScroll("skins")
@@ -1267,75 +1452,80 @@ local function drawSkins(x, y, w, h)
 
     local names = Cat.skins[S.weapon] or {}
     local sq = (S.inputs.skinSearch or ""):lower()
-    local items = {{name = "(default)", sub = "game's own"}}
+    local items = {{name = "(default)", sub = "game's own", none = true}}
     for _, n in ipairs(names) do
         if sq == "" or n:lower():find(sq, 1, true) then
-            items[#items + 1] = {name = n}
+            local info = Cat.info[S.weapon] and Cat.info[S.weapon][n]
+            items[#items + 1] = {name = n, src = info and info.src, sub = info and info.rarity}
         end
     end
 
     if S.mode == "Switch" then
         local cur = (S.values.skins or {})[S.weapon]
-        local hit = tileGrid("skins", rightX + 14, y + 108, rightW - 28, h - 160, items, function(it)
-            if it.name == "(default)" then return cur == nil end
+        local hit = tileGrid("skins", rightX + 16, y + 112, rightW - 32, h - 164, items, function(it)
+            if it.none then return cur == nil end
             return it.name == cur
         end)
         if hit then
-            pickSkin(S.weapon, hit.name == "(default)" and nil or hit.name)
+            pickSkin(S.weapon, hit.none and nil or hit.name)
             setStatus(true, "%s / %s", S.weapon, hit.name)
         end
     else
         local owned = S.swapOwned[S.weapon]
         local target = owned and (S.swaps[S.weapon] or {})[owned]
-        local info = owned
-            and ("you own " .. fit(owned, rightW - 200, 11) .. "  ->  " .. fit(target or "nothing", rightW - 200, 11))
-            or "pick the skin you own first"
-        text(info, rightX + 14, y + 106, COL.dim, 11, 5)
-        if owned and button(rightX + rightW - 96, y + 102, 82, 20, "clear") then
-            guarded(function() setSwap(S.weapon, owned, nil) end, owned)
-            setStatus(true, "Swap cleared for %s", S.weapon)
+        if owned then
+            text("own " .. fit(owned, 160, 11) .. "  shows  " .. fit(target or "nothing", 160, 11),
+                rightX + 208, y + 82, T.dim, 11, 5)
+            if button("swapclear", rightX + rightW - 90, y + 76, 74, 26, "clear") then
+                guarded(function() setSwap(S.weapon, owned, nil) end, owned)
+                setStatus(true, "Swap cleared")
+            end
+        else
+            text("pick the skin you own first", rightX + 208, y + 82, T.faint, 11, 5)
         end
-        local hit = tileGrid("skins", rightX + 14, y + 128, rightW - 28, h - 180, items, function(it)
+        local hit = tileGrid("skins", rightX + 16, y + 112, rightW - 32, h - 164, items, function(it)
             if owned then
-                if it.name == "(default)" then return target == nil end
+                if it.none then return target == nil end
                 return it.name == target
             end
             return false
         end)
         if hit then
             if not owned then
-                if hit.name ~= "(default)" then
+                if not hit.none then
                     S.swapOwned[S.weapon] = hit.name
                     setStatus(true, "You own %s - now pick the look", hit.name)
                 end
             else
-                guarded(function() setSwap(S.weapon, owned, hit.name == "(default)" and nil or hit.name) end, hit.name)
+                guarded(function() setSwap(S.weapon, owned, hit.none and nil or hit.name) end, hit.name)
                 setStatus(true, "%s -> %s", owned, hit.name)
             end
         end
     end
-    text(#names .. " skins", rightX + 14, y + h - 20, COL.faint, 10, 5)
+
+    local total = #names
+    rect(rightX + 16, y + h - 30, 6, 6, T.accentDim, 6, 3)
+    text(total .. " skins", rightX + 28, y + h - 32, T.faint, 11, 5)
 end
 
 local function drawCosmetics(x, y, w, h)
-    rect(x, y, w, h, COL.panel, 2, 8)
     local KINDS = {{"wraps","Wraps"},{"finishers","Finishers"},{"charms","Charms"}}
     local ki = 1
     for i, k in ipairs(KINDS) do if k[1] == S.cosKind then ki = i end end
-    local p = seg(x + PAD, y + PAD, math.min(260, w - PAD * 2), 26,
-        {"Wraps","Finishers","Charms"}, ki)
+    local p = seg("coskind", x, y, math.min(280, w), 28, {"Wraps","Finishers","Charms"}, ki)
     if p and p ~= ki then
         S.cosKind = KINDS[p][1]
         resetScroll("cosOwned")
         resetScroll("cosGrid")
     end
     local kind = S.cosKind
-    local lw = math.min(240, math.floor(w * 0.34))
     local values = S.values[kind] or {}
+    local bodyY, bodyH = y + 38, h - 38
+    local lw = math.min(250, math.floor(w * 0.32))
 
-    rect(x + PAD, y + 48, lw, h - 60, COL.card, 3, 8)
-    text("YOU OWN", x + PAD + 10, y + 56, COL.faint, 10, 5, true)
-    textbox("cosOwned", x + PAD + 10, y + 72, lw - 20, 26, "Search...")
+    card(x, bodyY, lw, bodyH, 10, T.surf)
+    text("YOU OWN", x + 14, bodyY + 12, T.faint, 10, 5, true)
+    textbox("cosOwned", x + 12, bodyY + 28, lw - 24, 28, "Search...")
     local q = (S.inputs.cosOwned or ""):lower()
     local seen = {}
     for name in pairs(values) do seen[name] = true end
@@ -1345,40 +1535,44 @@ local function drawCosmetics(x, y, w, h)
         if q == "" or name:lower():find(q, 1, true) then names[#names + 1] = name end
     end
     table.sort(names)
-    local listX, listY = x + PAD + 10, y + 106
-    local listW, listH = lw - 24, h - 142
-    local vis = math.max(1, math.floor(listH / 26))
-    local first = scroller("cosOwned", listX, listY, listW - 8, listH, #names, vis)
+    local listX, listY = x + 8, bodyY + 64
+    local listW, listH = lw - 16, bodyH - 76
+    local ROW = 32
+    local vis = math.max(1, math.floor(listH / ROW))
+    local first = scroller("cosOwned", listX, listY, listW - 6, listH, #names, vis)
     for i = first + 1, math.min(#names, first + vis) do
         local n = names[i]
-        local ry = listY + (i - first - 1) * 26
-        if ry + 24 <= listY + listH then
+        local ry = listY + (i - first - 1) * ROW
+        if ry + ROW - 6 <= listY + listH then
             local sel = S.cosOwned[kind] == n
-            rect(listX, ry, listW - 8, 24, sel and COL.hot or COL.panel, 3, 4)
-            text(fit(n, listW - 22, 12, sel), listX + 8, ry + 6, sel and COL.text or COL.dim, 12, 5, sel)
-            if clicked(listX, ry, listW - 8, 24) then
+            local on = over(listX, ry, listW - 6, ROW - 6)
+            local hv = hover("cosrow:" .. n, on and not sel)
+            rect(listX, ry, listW - 6, ROW - 6, sel and T.surf3 or mix(T.surf, T.surf2, hv), 3, 6)
+            if sel then rect(listX, ry + 6, 2, ROW - 18, T.accent, 5, 1) end
+            text(fit(n, listW - 26, 12, sel), listX + 12, ry + 7, sel and T.text or T.dim, 12, 5, sel)
+            if clicked(listX, ry, listW - 6, ROW - 6) then
                 S.cosOwned[kind] = n
                 resetScroll("cosGrid")
             end
         end
     end
     if #names == 0 then
-        text("Nothing set yet.", listX + 4, listY + 4, COL.faint, 11, 5)
+        text("Nothing set yet", listX + 6, listY + 8, T.faint, 11, 5)
     end
 
-    local rx = x + PAD + lw + PAD
-    local rw = w - lw - PAD * 3
-    rect(rx, y + 48, rw, h - 60, COL.card, 3, 8)
+    local rx = x + lw + GAP
+    local rw = w - lw - GAP
+    card(rx, bodyY, rw, bodyH, 10, T.surf)
     local owned = S.cosOwned[kind]
     if not owned then
-        text("Pick something you own on the left.", rx + 14, y + 58, COL.dim, 12, 5)
+        text("Pick something you own on the left", rx + 16, bodyY + 16, T.dim, 12, 5)
         return
     end
-    text(fit(owned, rw - 28, 14, true), rx + 14, y + 58, COL.text, 14, 6, true)
-    text("looks like " .. tostring(values[owned] or "nothing yet"), rx + 14, y + 78, COL.dim, 11, 5)
-    textbox("cosTarget", rx + 14, y + 98, rw - 28, 26, "Search looks...")
+    text(fit(owned, rw - 32, 15, true), rx + 16, bodyY + 12, T.text, 15, 6, true)
+    text("looks like " .. tostring(values[owned] or "nothing yet"), rx + 16, bodyY + 34, T.dim, 11, 5)
+    textbox("cosTarget", rx + 16, bodyY + 54, rw - 32, 28, "Search looks...")
     local tq = (S.inputs.cosTarget or ""):lower()
-    local items = {{name = "(none)"}}
+    local items = {{name = "(none)", none = true}}
     local pool = {}
     for name in pairs(seen) do
         if name ~= owned and (tq == "" or name:lower():find(tq, 1, true)) then
@@ -1387,12 +1581,12 @@ local function drawCosmetics(x, y, w, h)
     end
     table.sort(pool)
     for _, n in ipairs(pool) do items[#items + 1] = {name = n} end
-    local hit = tileGrid("cosGrid", rx + 14, y + 132, rw - 28, h - 148, items, function(it)
-        if it.name == "(none)" then return values[owned] == nil end
+    local hit = tileGrid("cosGrid", rx + 16, bodyY + 90, rw - 32, bodyH - 102, items, function(it)
+        if it.none then return values[owned] == nil end
         return it.name == values[owned]
     end)
     if hit then
-        pickCos(kind, owned, hit.name == "(none)" and nil or hit.name)
+        pickCos(kind, owned, hit.none and nil or hit.name)
         setStatus(true, "%s / %s", kind, hit.name)
     end
 end
@@ -1402,12 +1596,13 @@ local EXTRAS = {
      values = {false,"blue","space","graveyard","sudden death","station","westown","black","gray",
                "galaxy","aurora","night","northern lights","sunny sky","minecraft"}},
     {section = "lighting", key = "Preset", label = "Lighting", kind = "choice",
-     values = {false,"dark","match"}},
+     values = {false,"dark","match"}, labels = {"game","dark","match sky"}},
     {section = "nohands", key = "All", label = "Hands", kind = "choice",
      values = {false,"true"}, labels = {"shown","hidden"}},
     {section = "tracers", key = "Color", label = "Tracer colour", kind = "hex"},
     {section = "healthbar", key = "Style", label = "Health bar", kind = "choice",
-     values = {false,"Color","Rainbow","Gradient","Health","Sky"}},
+     values = {false,"Color","Rainbow","Gradient","Health","Sky"},
+     labels = {"game","colour","rainbow","gradient","by health","match sky"}},
     {section = "buttons", key = "Green", label = "Green buttons", kind = "hex"},
     {section = "buttons", key = "Blue", label = "Blue buttons", kind = "hex"},
     {section = "sounds", key = "Hit", label = "Body hit sound", kind = "text"},
@@ -1418,22 +1613,24 @@ local EXTRAS = {
 }
 
 local function drawExtras(x, y, w, h)
-    rect(x, y, w, h, COL.panel, 2, 8)
-    text("Extras", x + PAD + 4, y + PAD, COL.text, 15, 6, true)
-    text("Each row writes one line into its own config section.",
-        x + PAD + 4, y + 32, COL.dim, 11, 5)
-    local rowH = 40
-    local listX, listY = x + PAD + 4, y + 58
-    local listW, listH = w - PAD * 2 - 8, h - 90
+    card(x, y, w, h, 10, T.surf)
+    text("Extras", x + 16, y + 12, T.text, 15, 6, true)
+    text("Each row writes one line into its own section of the config",
+        x + 16, y + 34, T.faint, 11, 5)
+    local rowH = 46
+    local listX, listY = x + 8, y + 58
+    local listW, listH = w - 16, h - 68
     local vis = math.max(1, math.floor(listH / rowH))
-    local first = scroller("extras", listX, listY, listW, listH, #EXTRAS, vis)
+    local first = scroller("extras", listX, listY, listW - 8, listH, #EXTRAS, vis)
     for i = first + 1, math.min(#EXTRAS, first + vis) do
         local e = EXTRAS[i]
         local ry = listY + (i - first - 1) * rowH
-        if ry + 36 <= listY + listH then
-            text(e.label, listX, ry + 8, COL.text, 12, 5)
+        if ry + rowH - 6 <= listY + listH then
+            local hv = hover("extra:" .. i, over(listX, ry, listW - 8, rowH - 6))
+            rect(listX, ry, listW - 8, rowH - 6, mix(T.surf, T.surf2, hv * 0.6), 3, 7)
+            text(e.label, listX + 12, ry + 8, T.text, 12, 5)
             local cur = (S.values[e.section] or {})[e.key]
-            if cur then text(cur, listX, ry + 22, COL.faint, 10, 5) end
+            text(cur and ("= " .. cur) or "not set", listX + 12, ry + 24, T.faint, 10, 5)
 
             if e.kind == "choice" then
                 local labels, at = {}, 1
@@ -1441,32 +1638,32 @@ local function drawExtras(x, y, w, h)
                     labels[k] = (e.labels and e.labels[k]) or tostring(v)
                     if (cur or false) == v then at = k end
                 end
-                local bw = math.min(#labels * 78, w * 0.52)
-                local p2 = seg(x + w - PAD - 8 - bw, ry + 4, bw, 28, labels, at)
+                local bw = math.min(#labels * 82, w * 0.5)
+                local p2 = seg("ex" .. i, x + w - 16 - bw, ry + 8, bw, 28, labels, at, 11)
                 if p2 then
                     local v = e.values[p2]
                     guarded(function() setMapping(e.section, e.key, v and tostring(v) or nil) end, tostring(v))
                 end
             elseif e.kind == "hex" then
-                textbox("hex_" .. i, x + w - 300, ry + 4, 150, 28, "rrggbb")
-                if button(x + w - 142, ry + 4, 98, 28, "Set") then
+                textbox("hex_" .. i, x + w - 296, ry + 8, 150, 28, "rrggbb")
+                if button("hexb" .. i, x + w - 138, ry + 8, 112, 28, "Set") then
                     local v = trim(S.inputs["hex_" .. i] or ""):gsub("^#", ""):lower()
                     if v:match("^%x%x%x%x%x%x$") then
                         guarded(function() setMapping(e.section, e.key, v) end, v)
-                        setStatus(true, "%s set to #%s", e.label, v)
+                        setStatus(true, "%s set", e.label)
                     else
-                        setStatus(false, "Colours are six hex digits, like ff66cc")
+                        setStatus(false, "Colours are six hex digits")
                     end
                 end
             else
-                textbox("txt_" .. i, x + w - 300, ry + 4, 150, 28, "asset id")
-                if button(x + w - 142, ry + 4, 98, 28, "Set") then
+                textbox("txt_" .. i, x + w - 296, ry + 8, 150, 28, "asset id")
+                if button("txtb" .. i, x + w - 138, ry + 8, 112, 28, "Set") then
                     local v = trim(S.inputs["txt_" .. i] or ""):gsub("%D", "")
                     if v ~= "" then
                         guarded(function() setMapping(e.section, e.key, v) end, v)
-                        setStatus(true, "%s set to %s", e.label, v)
+                        setStatus(true, "%s set", e.label)
                     else
-                        setStatus(false, "That needs an asset id, digits only")
+                        setStatus(false, "That needs an asset id")
                     end
                 end
             end
@@ -1475,20 +1672,20 @@ local function drawExtras(x, y, w, h)
 end
 
 local function drawLibrary(x, y, w, h)
-    rect(x, y, w, h, COL.panel, 2, 8)
-    text("Library", x + PAD + 4, y + PAD, COL.text, 15, 6, true)
+    card(x, y, w, h, 10, T.surf)
+    text("Library", x + 16, y + 12, T.text, 15, 6, true)
     local view = H.view(S.base or "", S.readable and text() or (S.base or ""))
     text(string.format("%d added, %d removed since the last save", #view.added, #view.removed),
-        x + PAD + 4, y + 32, COL.dim, 11, 5)
+        x + 16, y + 34, T.faint, 11, 5)
 
-    local cy = y + 56
-    local bw = math.floor((w - PAD * 2 - 8 - 24) / 4)
-    local bx = x + PAD + 4
-    if button(bx, cy, bw, 28, "Copy config") then
+    local cy = y + 58
+    local bw = math.floor((w - 32 - 24) / 4)
+    local bx = x + 16
+    if button("cp", bx, cy, bw, 30, "Copy config") then
         local ok = type(setclipboard) == "function" and pcall(setclipboard, S.base or "")
         setStatus(ok, ok and "Config copied" or "Clipboard unavailable")
     end
-    if button(bx + bw + 8, cy, bw, 28, "Copy code") then
+    if button("cc", bx + bw + 8, cy, bw, 30, "Copy code") then
         local code = H.code(S.base or "")
         if not code then
             setStatus(false, "base64 is not available here")
@@ -1497,7 +1694,7 @@ local function drawLibrary(x, y, w, h)
             setStatus(ok, ok and "Share code copied" or "Clipboard unavailable")
         end
     end
-    if button(bx + (bw + 8) * 2, cy, bw, 28, "Import") then
+    if button("imp", bx + (bw + 8) * 2, cy, bw, 30, "Import") then
         local ok, body = pcall(readfile, "rivals_import.txt")
         local t = ok and H.decode(body) or nil
         if not t then
@@ -1514,27 +1711,27 @@ local function drawLibrary(x, y, w, h)
             end
         end
     end
-    if button(bx + (bw + 8) * 3, cy, bw, 28, "Save now") then
+    if button("sn", bx + (bw + 8) * 3, cy, bw, 30, "Save now") then
         if saveConfig() then setStatus(true, "Saved - press Apply") end
     end
 
-    cy = cy + 42
-    text("Loadouts", x + PAD + 4, cy, COL.text, 12, 6, true)
-    cy = cy + 20
-    local lw = math.floor((w - PAD * 2 - 8 - (LOADOUTS - 1) * 8) / LOADOUTS)
+    cy = cy + 48
+    text("Loadouts", x + 16, cy, T.text, 12, 6, true)
+    cy = cy + 22
+    local lw = math.floor((w - 32 - (LOADOUTS - 1) * 8) / LOADOUTS)
     local list = H.loadouts()
     for n = 1, LOADOUTS do
-        local sx = x + PAD + 4 + (n - 1) * (lw + 8)
+        local sx = x + 16 + (n - 1) * (lw + 8)
         local slot = list[n]
-        rect(sx, cy, lw, 54, COL.card, 3, 6)
-        text(fit(slot and slot.name or ("Empty " .. n), lw - 12, 11, slot and true or false),
-            sx + 6, cy + 6, slot and COL.text or COL.faint, 11, 5, slot ~= false)
-        local half = math.floor((lw - 18) / 2)
-        if button(sx + 6, cy + 26, half, 22, "Save") then
+        card(sx, cy, lw, 60, 8, T.surf2, T.line)
+        text(fit(slot and slot.name or ("Empty " .. n), lw - 14, 11, slot and true or false),
+            sx + 8, cy + 8, slot and T.text or T.faint, 11, 5, slot ~= false)
+        local half = math.floor((lw - 20) / 2)
+        if button("ls" .. n, sx + 8, cy + 28, half, 24, "Save") then
             local name = H.saveLoadout(n, slot and slot.name or nil, S.base or "")
             setStatus(name ~= nil, name and ("Saved as " .. name) or "Loadout save failed")
         end
-        if button(sx + 12 + half, cy + 26, half, 22, "Use", false, not slot) then
+        if button("lu" .. n, sx + 12 + half, cy + 28, half, 24, "Use", false, not slot) then
             if S.dirty then
                 setStatus(false, "Save or discard your changes first")
             else
@@ -1546,88 +1743,96 @@ local function drawLibrary(x, y, w, h)
         end
     end
 
-    cy = cy + 70
-    text("History", x + PAD + 4, cy, COL.text, 12, 6, true)
-    cy = cy + 20
+    cy = cy + 76
+    text("History", x + 16, cy, T.text, 12, 6, true)
+    cy = cy + 22
     local shown = 0
     for _, e in ipairs(view.list) do
-        if cy + 26 > y + h - 6 or shown >= 5 then break end
-        text(e.stamp .. "  -  " .. (e.changes or 0) .. " lines differ",
-            x + PAD + 6, cy + 6, COL.dim, 11, 5)
-        if button(x + w - 166, cy, 146, 22, "Put back") then
+        if cy + 30 > y + h - 8 or shown >= 5 then break end
+        rect(x + 16, cy, w - 32, 28, T.surf2, 3, 6)
+        text(e.stamp, x + 26, cy + 8, T.dim, 11, 5)
+        text((e.changes or 0) .. " lines differ", x + 190, cy + 8, T.faint, 11, 5)
+        if button("hb" .. shown, x + w - 132, cy + 3, 108, 22, "Put back") then
             if S.dirty then
                 setStatus(false, "Save or discard your changes first")
             else
                 history_push(S.base or "")
                 pcall(writefile, FILE, e.text)
                 loadConfig()
-                setStatus(true, "Restored %s - press Apply", e.stamp)
+                setStatus(true, "Restored - press Apply")
             end
         end
-        cy = cy + 26
+        cy = cy + 32
         shown = shown + 1
     end
     if #view.list == 0 then
-        text("Nothing yet - it fills as you save.", x + PAD + 6, cy + 6, COL.faint, 11, 5)
+        text("Nothing yet - it fills as you save", x + 26, cy + 8, T.faint, 11, 5)
     end
 end
 
 local BIND, BIND_HELD = nil, {}
 
 local function drawSettings(x, y, w, h)
-    rect(x, y, w, h, COL.panel, 2, 8)
-    text("Settings", x + PAD + 4, y + PAD, COL.text, 15, 6, true)
-    local leftX = x + PAD + 4
-    local rightEdge = x + w - PAD - 8
+    card(x, y, w, h, 10, T.surf)
+    text("Settings", x + 16, y + 12, T.text, 15, 6, true)
+    local leftX = x + 16
+    local rightEdge = x + w - 16
     local cy = y + 44
     local function row(label, hint)
-        text(label, leftX, cy + 6, COL.text, 12, 5, true)
-        text(fit(hint, rightEdge - leftX - 210, 10), leftX, cy + 22, COL.faint, 10, 5)
+        text(label, leftX, cy + 6, T.text, 12, 5, true)
+        text(fit(hint, rightEdge - leftX - 210, 10), leftX, cy + 22, T.faint, 10, 5)
     end
     local function advance() cy = cy + 44 end
 
-    row("Show / hide key", BIND == "toggle" and "Press the key now - Esc cancels" or "Click, then press a key")
-    if button(rightEdge - 180, cy, 180, 28, BIND == "toggle" and "Press a key..." or keyName(Cfg.toggle), BIND == "toggle") then
+    row("Show / hide key", BIND == "toggle" and "press the key now, Esc cancels" or "click, then press a key")
+    if button("k1", rightEdge - 180, cy, 180, 28, BIND == "toggle" and "Press a key..." or keyName(Cfg.toggle), BIND == "toggle") then
         BIND, BIND_HELD = "toggle", {}
     end
     advance()
 
-    row("Panic key", "Runs the engine on an empty config - puts the game's look back")
-    if button(rightEdge - 180, cy, Cfg.panic and 96 or 180, 28,
+    row("Panic key", "runs the engine on an empty config - puts the game's look back")
+    if button("k2", rightEdge - 180, cy, Cfg.panic and 96 or 180, 28,
         BIND == "panic" and "Press a key..." or (Cfg.panic and keyName(Cfg.panic) or "Not set"), BIND == "panic") then
         BIND, BIND_HELD = "panic", {}
     end
-    if Cfg.panic and button(rightEdge - 78, cy, 78, 28, "Clear") then
+    if Cfg.panic and button("k2c", rightEdge - 78, cy, 78, 28, "Clear") then
         Cfg.panic = nil
         saveSettings()
     end
     advance()
 
-    row("Auto-apply on join", "Runs once per server when the weapon folder is ready")
-    local a = seg(rightEdge - 180, cy, 180, 28, {"Off","On"}, Cfg.autoapply and 2 or 1)
+    row("Auto-apply on join", "runs once per server when the weapon folder is ready")
+    local a = seg("s1", rightEdge - 150, cy, 150, 28, {"Off","On"}, Cfg.autoapply and 2 or 1, 11)
     if a then Cfg.autoapply = a == 2; saveSettings() end
     advance()
 
-    row("Safe mode", "Skins, wraps, finishers and charms only")
-    local s2 = seg(rightEdge - 180, cy, 180, 28, {"Off","On"}, Cfg.safe and 2 or 1)
+    row("Safe mode", "skins, wraps, finishers and charms only")
+    local s2 = seg("s2", rightEdge - 150, cy, 150, 28, {"Off","On"}, Cfg.safe and 2 or 1, 11)
     if s2 then Cfg.safe = s2 == 2; saveSettings() end
     advance()
 
-    row("Strict engine", "Local engine file only - never downloads")
-    local s3 = seg(rightEdge - 180, cy, 180, 28, {"Off","On"}, Cfg.strictEngine and 2 or 1)
+    row("Strict engine", "local engine file only, never downloads")
+    local s3 = seg("s3", rightEdge - 150, cy, 150, 28, {"Off","On"}, Cfg.strictEngine and 2 or 1, 11)
     if s3 then Cfg.strictEngine = s3 == 2; saveSettings() end
     advance()
 
-    row("Notifications", "The engine's popups")
-    local s4 = seg(rightEdge - 180, cy, 180, 28, {"Off","On"}, Cfg.notify and 2 or 1)
-    if s4 then Cfg.notify = s4 == 2; saveSettings() end
+    row("Skin pictures", "off saves bandwidth and a little memory")
+    local s4 = seg("s4", rightEdge - 150, cy, 150, 28, {"Off","On"}, Cfg.images and 2 or 1, 11)
+    if s4 then Cfg.images = s4 == 2; saveSettings() end
     advance()
 
-    row("Accent", "Buttons and highlights")
+    row("Notifications", "the engine's popups")
+    local s5 = seg("s5", rightEdge - 150, cy, 150, 28, {"Off","On"}, Cfg.notify and 2 or 1, 11)
+    if s5 then Cfg.notify = s5 == 2; saveSettings() end
+    advance()
+
+    row("Accent", "buttons, highlights and the selected row")
     for i, hex in ipairs(ACCENTS) do
-        local sx = rightEdge - 10 - (#ACCENTS - i) * 26 - 10
+        local sx = rightEdge - 12 - (#ACCENTS - i) * 26 - 8
+        local on = over(sx - 4, cy + 2, 26, 26)
         rect(sx, cy + 6, 18, 18, hexColor(hex), 5, 9)
-        if hex == Cfg.accent then rect(sx - 2, cy + 4, 22, 22, COL.text, 4, 10) end
+        if hex == Cfg.accent then stroke(sx - 2, cy + 4, 22, 22, T.text, 4, 10, 2) end
+        if on then stroke(sx - 3, cy + 3, 24, 24, T.lineHot, 4, 10) end
         if clicked(sx - 4, cy + 2, 26, 26) then
             Cfg.accent = hex
             applyAccent(hex)
@@ -1636,27 +1841,27 @@ local function drawSettings(x, y, w, h)
     end
     advance()
 
-    row("Lists", "Download the weapon and skin list again")
-    if button(rightEdge - 180, cy, 180, 28, "Reload lists") then loadCatalog() end
+    row("Lists", "download the weapon and skin list again")
+    if button("rl", rightEdge - 180, cy, 180, 28, "Reload lists") then loadCatalog() end
     advance()
 
     local crashed = crashedStep()
     row("Crash trail", crashed and ("last run stopped at: " .. crashed) or "the last run finished")
-    if button(rightEdge - 180, cy, 180, 28, "Clear trail") then
+    if button("ct", rightEdge - 180, cy, 180, 28, "Clear trail") then
         pcall(writefile, CRUMB, "")
         setStatus(true, "Crash trail cleared")
     end
     advance()
 
-    row("Unload", "Removes the window until the script runs again")
-    if button(rightEdge - 180, cy, 180, 28, "Unload") then S.unload = true end
+    row("Close", "unloads the script completely - " .. keyName(Cfg.toggle) .. " will not bring it back")
+    if button("un", rightEdge - 180, cy, 180, 28, "Unload") then S.closeRequested = true end
 end
 
 -- ---------------------------------------------------------------------------
--- 13. window
+-- window
 -- ---------------------------------------------------------------------------
 
-local WIN = {w = 780, h = 580}
+local WIN = {w = 820, h = 600}
 local PAGES = {
     Skins = drawSkins, Cosmetics = drawCosmetics, Extras = drawExtras,
     Library = drawLibrary, Settings = drawSettings,
@@ -1675,6 +1880,7 @@ do
 end
 
 local OPEN, PAGE_ERR = true, nil
+local SHOWN = 0
 
 local function captureBind()
     for vk in pairs(KEY_NAMES) do
@@ -1696,98 +1902,126 @@ local function captureBind()
     end
 end
 
-local FOOT = {rightMargin = 16, applyW = 150, saveW = 96, gap = 8, hintW = 96}
+local function drawCloseButton(x, y)
+    local w, h = 30, 26
+    local on = over(x, y, w, h)
+    local hv = hover("close", on, 22)
+    rect(x, y, w, h, mix(T.surf2, T.bad, hv * 0.85), 3, 6)
+    local c = mix(T.dim, Color3.fromRGB(255, 255, 255), hv)
+    line(x + 10, y + 8, x + 20, y + 18, c, 7, 2)
+    line(x + 20, y + 8, x + 10, y + 18, c, 7, 2)
+    if clicked(x, y, w, h) then S.closeRequested = true end
+end
 
-local function drawWindow()
+local function drawWindow(alpha, slide)
     local v = viewport()
-    WIN.w = math.floor(math.max(640, math.min(WIN.w, v.X - 20)))
-    WIN.h = math.floor(math.max(440, math.min(WIN.h, v.Y - 40)))
-    local x, y, w, h = WIN.x, WIN.y, WIN.w, WIN.h
+    WIN.w = math.floor(math.max(680, math.min(WIN.w, v.X - 24)))
+    WIN.h = math.floor(math.max(460, math.min(WIN.h, v.Y - 48)))
+    local x, y, w, h = WIN.x, WIN.y + math.floor(slide or 0), WIN.w, WIN.h
 
-    if M.press and over(x + w - 18, y + h - 18, 18, 18) then
+    if M.press and over(x + w - 20, y + h - 20, 20, 20) then
         WIN.resize = {M.x - w, M.y - h}
     end
     if WIN.resize then
         if M.down then
-            WIN.w = math.floor(math.max(640, math.min(v.X - 20, M.x - WIN.resize[1])))
-            WIN.h = math.floor(math.max(440, math.min(v.Y - 40, M.y - WIN.resize[2])))
+            WIN.w = math.floor(math.max(680, math.min(v.X - 24, M.x - WIN.resize[1])))
+            WIN.h = math.floor(math.max(460, math.min(v.Y - 48, M.y - WIN.resize[2])))
             M.dragged = true
         else
             WIN.resize = nil
         end
     end
 
-    if M.press and not WIN.resize and over(x, y, w - 60, 34) then
+    if M.press and not WIN.resize and over(x, y, w - 70, 44) then
         WIN.drag = {M.x - x, M.y - y}
     end
     if not M.down then WIN.drag = nil end
     if WIN.drag then
-        WIN.x = math.floor(math.max(0, math.min(v.X - 60, M.x - WIN.drag[1])))
-        WIN.y = math.floor(math.max(0, math.min(v.Y - 40, M.y - WIN.drag[2])))
+        WIN.x = math.floor(math.max(0, math.min(v.X - 80, M.x - WIN.drag[1])))
+        WIN.y = math.floor(math.max(0, math.min(v.Y - 44, M.y - WIN.drag[2])))
         x, y = WIN.x, WIN.y
         M.dragged = true
     end
 
-    rect(x - 1, y - 1, w + 2, h + 2, COL.line, 0, 11)
-    rect(x, y, w, h, COL.bg, 1, 10)
-    text("PRISM", x + 16, y + 10, COL.accent, 16, 6, true)
-    if button(x + w - 34, y + 8, 24, 22, "x") then OPEN = false end
-    rect(x, y + 34, w, 1, COL.line, 2)
+    -- shadow, body, top accent hairline
+    rect(x - 2, y - 2, w + 4, h + 4, mix(T.bg, Color3.new(0, 0, 0), 0.5), 0, 13)
+    rect(x, y, w, h, T.bg, 1, 12)
+    stroke(x, y, w, h, T.line, 2, 12)
+    rect(x, y + 1, w, 2, mix(T.accent, T.bg, 0.55), 3, 1)
 
-    local tw = (w - 24) / #TABS
+    -- title bar
+    text("PRISM", x + 18, y + 12, T.text, 17, 6, true)
+    local bw = measure("PRISM", 17, true)
+    rect(x + 18 + bw + 9, y + 16, 5, 5, T.accent, 6, 3)
+    text("RIVALS", x + 18 + bw + 21, y + 15, T.faint, 10, 6, true)
+    text("v" .. VERSION, x + w - 118, y + 16, T.faint, 10, 6)
+    drawCloseButton(x + w - 44, y + 9)
+
+    -- tabs
+    local tw = (w - 32) / #TABS
+    local ty = y + 40
     for i, name in ipairs(TABS) do
-        local tx = x + 12 + (i - 1) * tw
+        local tx = x + 16 + (i - 1) * tw
         local sel = S.tab == name
+        local on = over(tx, ty, tw, 34)
+        local hv = hover("tab:" .. name, on and not sel)
+        text(name, tx + tw / 2, ty + 10, sel and T.text or mix(T.faint, T.dim, hv), 12, 6, sel, true)
         if sel then
-            rect(tx + 2, y + 40, tw - 4, 26, COL.card, 2, 6)
-            rect(tx + tw * 0.3, y + 64, tw * 0.4, 2, COL.accent, 5)
+            local uw = math.min(tw - 24, measure(name, 12, true) + 24)
+            rect(tx + (tw - uw) / 2, ty + 28, uw, 2, T.accent, 6, 1)
         end
-        text(name, tx + tw / 2, y + 47, sel and COL.text or COL.dim, 12, 6, sel, true)
-        if clicked(tx, y + 40, tw, 26) then
+        if clicked(tx, ty, tw, 34) then
             S.tab, focus, PAGE_ERR = name, nil, nil
         end
     end
+    line(x + 16, ty + 34, x + w - 16, ty + 34, T.line, 3, 1)
 
-    local body = y + 74
-    local bodyH = h - (body - y) - 46
+    -- body
+    local bodyX, bodyY = x + 16, ty + 46
+    local bodyW, bodyH = w - 32, h - (bodyY - y) - 56
     local page = PAGES[S.tab] or drawSkins
-    local okP, err = pcall(page, x + 12, body, w - 24, bodyH)
+    local okP, err = pcall(page, bodyX, bodyY, bodyW, bodyH)
     if not okP then
         PAGE_ERR = tostring(err)
-        text("Page error: " .. PAGE_ERR, x + 20, body + 8, COL.bad, 11, 9)
+        text("Page error: " .. PAGE_ERR, bodyX + 8, bodyY + 8, T.bad, 11, 9)
     end
 
-    local fy = y + h - 38
-    rect(x, fy - 2, w, 1, COL.line, 2)
+    -- footer
+    local fy = y + h - 46
+    line(x + 16, fy, x + w - 16, fy, T.line, 3, 1)
 
-    local applyX = x + w - FOOT.rightMargin - FOOT.applyW
-    local saveX  = applyX - FOOT.gap - FOOT.saveW
-    local hintX  = saveX - FOOT.gap - FOOT.hintW
-    local statusW = hintX - (x + 16) - 10
+    local applyW, saveW = 128, 92
+    local applyX = x + w - 16 - applyW
+    local saveX = applyX - 8 - saveW
+    local pillW = 46
 
-    text(fit(S.status, statusW, 12), x + 16, fy + 10, S.ok and COL.dim or COL.bad, 12, 5)
-    text(keyName(Cfg.toggle) .. " hides", hintX, fy + 10, COL.faint, 11, 5)
+    -- status pill: a dot plus the message, coloured by result
+    local dotCol = S.ok and T.good or T.bad
+    rect(x + 16, fy + 14, 7, 7, dotCol, 6, 4)
+    text(fit(S.status, saveX - (x + 16) - 30, 11), x + 30, fy + 12, S.ok and T.dim or T.bad, 11, 5)
+    text(keyName(Cfg.toggle), saveX - 62, fy + 12, T.faint, 10, 5)
 
-    local staged = queueCount()
-    local canSave = S.dirty or staged > 0
-    if button(saveX, fy + 4, FOOT.saveW, 28,
-        staged > 0 and ("Save " .. staged) or "Save", false, not canSave) then
+    local canSave = S.dirty or #S.lines > 0
+    if button("save", saveX, fy + 8, saveW, 30, "Save", false, not canSave) then
         if saveConfig() then setStatus(true, "Saved - press Apply") end
     end
-    if button(applyX, fy + 4, FOOT.applyW, 28, Busy.on and "Working..." or "Apply", true, Busy.on) then
+    if button("apply", applyX, fy + 8, applyW, 30, Busy.on and "Working..." or "Apply", true, Busy.on) then
         task.spawn(function() applyConfig(false) end)
     end
 
+    -- resize grip
     for i = 0, 2 do
-        rect(x + w - 6 - i * 5, y + h - 3, 4, 1, COL.faint, 6)
+        local g = T.faint
+        line(x + w - 6 - i * 5, y + h - 4, x + w - 4, y + h - 6 - i * 5, g, 6, 1)
     end
 end
 
 -- ---------------------------------------------------------------------------
--- 14. loop
+-- loop
 -- ---------------------------------------------------------------------------
 
 local ALIVE = true
+local FADE = 1
 
 local function stop()
     ALIVE = false
@@ -1795,9 +2029,15 @@ local function stop()
     pcall(wipe)
     if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
     if _G.__PRISM_TOKEN == TOKEN then _G.__PRISM_TOKEN = nil end
+    print("[PRISM] unloaded")
 end
 
 local function frame()
+    local now = tick()
+    FRAME_DT = math.min(0.06, now - (S.lastFrame or now))
+    if FRAME_DT <= 0 then FRAME_DT = 0.016 end
+    S.lastFrame = now
+
     readInput()
 
     if BIND then
@@ -1810,18 +2050,32 @@ local function frame()
         task.spawn(function() applyConfig(true) end)
     end
 
-    if not OPEN then
+    if S.closeRequested then
+        stop()
+        return
+    end
+
+    local target = OPEN and 1 or 0
+    SHOWN = SHOWN + (target - SHOWN) * math.min(1, FRAME_DT * 18)
+    if math.abs(target - SHOWN) < 0.004 then SHOWN = target end
+
+    if SHOWN <= 0.001 then
         beginFrame()
         endFrame()
+        imgFlush()
         return
     end
 
     if M.press and focus then focus = nil end
     if focus then typeInto(focus) end
 
+    local slide = (1 - SHOWN) * 26
+    FADE = SHOWN
+
     beginFrame()
-    drawWindow()
+    drawWindow(SHOWN, slide)
     endFrame()
+    imgFlush()
 
     M.wheel = 0
 
@@ -1834,8 +2088,8 @@ end
 
 local function autoReady()
     local cur = isfile(FILE) and readfile(FILE) or nil
-    if type(cur) ~= "string" or cur:find("%S") == nil then return false, "no config" end
-    if Cfg.strictEngine and not localEngine() then return false, "no local engine" end
+    if type(cur) ~= "string" or cur:find("%S") == nil then return false end
+    if Cfg.strictEngine and not localEngine() then return false end
     return true
 end
 
@@ -1884,11 +2138,11 @@ task.spawn(function()
         end
         task.wait()
     end
-    stop()
+    if ALIVE then stop() end
 end)
 
 -- ---------------------------------------------------------------------------
--- 15. boot
+-- boot
 -- ---------------------------------------------------------------------------
 
 pcall(loadSettings)
@@ -1899,6 +2153,7 @@ _G.__PRISM = {
     stop = stop,
     state = S,
     config = FILE,
+    version = VERSION,
     apply = function() return applyConfig(false) end,
     panic = function() return applyConfig(true) end,
     crc = function(body) return hex8(crc32(body)) end,
@@ -1906,14 +2161,10 @@ _G.__PRISM = {
     reload = loadConfig,
     catalog = loadCatalog,
     measure = measure,
-    version = VERSION,
 }
 
 setStatus(true, "Ready - %d config lines", #S.lines)
 loadCatalog()
 autoLoop()
 
-if type(notify) == "function" then
-    pcall(notify, "loaded - " .. keyName(Cfg.toggle) .. " opens the window", "PRISM", 5)
-end
 print("[PRISM " .. VERSION .. "] ready - " .. keyName(Cfg.toggle) .. " toggles the window")
