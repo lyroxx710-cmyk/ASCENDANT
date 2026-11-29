@@ -108,22 +108,59 @@ local function mix(a, b, t)
     return Color3.new(a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t)
 end
 
--- Neutral scale with a hint of blue, the way macOS dark does it: the darkest
--- surface is the window, every panel above it steps lighter by a fixed amount.
+-- Themes: one neutral ramp plus a default accent, so the whole window can
+-- change character without touching a widget. The accent stays overridable on
+-- its own in Settings; the ramp comes from here.
+--   base < rail < surface < raised < hover   the five surfaces, dark to light
+--   hair/hairHot                            1px borders
+--   text/dim/faint                          three weights of type
+local THEMES = {
+    midnight = {label = "Midnight", accent = "568cff",
+        base = {9, 10, 13}, rail = {13, 15, 19}, surface = {19, 21, 27},
+        raised = {26, 29, 37}, hover = {34, 38, 48}, hair = {34, 38, 48},
+        hairHot = {54, 60, 74}, text = {238, 241, 247}, dim = {150, 158, 176},
+        faint = {96, 104, 124}},
+    ocean = {label = "Ocean", accent = "38bdf8",
+        base = {7, 12, 18}, rail = {10, 17, 25}, surface = {14, 23, 33},
+        raised = {20, 32, 45}, hover = {27, 42, 58}, hair = {24, 38, 53},
+        hairHot = {42, 62, 84}, text = {230, 242, 250}, dim = {138, 163, 184},
+        faint = {86, 108, 128}},
+    rose = {label = "Rose", accent = "f472b6",
+        base = {13, 8, 12}, rail = {18, 11, 16}, surface = {25, 15, 22},
+        raised = {34, 21, 30}, hover = {44, 28, 39}, hair = {40, 25, 35},
+        hairHot = {62, 40, 55}, text = {248, 235, 242}, dim = {184, 150, 168},
+        faint = {124, 98, 112}},
+    slate = {label = "Slate", accent = "a5b4fc",
+        base = {10, 11, 15}, rail = {14, 16, 21}, surface = {20, 23, 30},
+        raised = {28, 32, 41}, hover = {37, 42, 54}, hair = {35, 40, 51},
+        hairHot = {56, 63, 80}, text = {232, 236, 245}, dim = {148, 157, 178},
+        faint = {94, 102, 122}},
+    forest = {label = "Forest", accent = "4ade80",
+        base = {8, 12, 10}, rail = {11, 17, 14}, surface = {16, 24, 20},
+        raised = {23, 34, 28}, hover = {31, 45, 38}, hair = {27, 40, 33},
+        hairHot = {46, 66, 55}, text = {231, 245, 236}, dim = {146, 172, 156},
+        faint = {92, 116, 100}},
+    ember = {label = "Ember", accent = "f97316",
+        base = {14, 10, 8}, rail = {19, 14, 11}, surface = {26, 19, 15},
+        raised = {35, 26, 20}, hover = {46, 34, 26}, hair = {42, 30, 23},
+        hairHot = {64, 46, 35}, text = {248, 239, 232}, dim = {186, 160, 142},
+        faint = {126, 106, 92}},
+}
+local THEME_ORDER = {"midnight", "ocean", "rose", "slate", "forest", "ember"}
+
+local function rgb3(t)
+    return Color3.fromRGB(t[1], t[2], t[3])
+end
+
 local T = {
-    base    = Color3.fromRGB(9, 10, 13),
-    rail    = Color3.fromRGB(13, 15, 19),
-    surface = Color3.fromRGB(19, 21, 27),
-    raised  = Color3.fromRGB(26, 29, 37),
-    hover   = Color3.fromRGB(34, 38, 48),
-    hair    = Color3.fromRGB(34, 38, 48),
-    hairHot = Color3.fromRGB(54, 60, 74),
-    text    = Color3.fromRGB(238, 241, 247),
-    dim     = Color3.fromRGB(150, 158, 176),
-    faint   = Color3.fromRGB(96, 104, 124),
-    good    = Color3.fromRGB(74, 222, 128),
-    bad     = Color3.fromRGB(248, 113, 113),
-    warn    = Color3.fromRGB(250, 204, 21),
+    base = rgb3(THEMES.midnight.base), rail = rgb3(THEMES.midnight.rail),
+    surface = rgb3(THEMES.midnight.surface), raised = rgb3(THEMES.midnight.raised),
+    hover = rgb3(THEMES.midnight.hover), hair = rgb3(THEMES.midnight.hair),
+    hairHot = rgb3(THEMES.midnight.hairHot), text = rgb3(THEMES.midnight.text),
+    dim = rgb3(THEMES.midnight.dim), faint = rgb3(THEMES.midnight.faint),
+    good = Color3.fromRGB(74, 222, 128),
+    bad  = Color3.fromRGB(248, 113, 113),
+    warn = Color3.fromRGB(250, 204, 21),
     accent    = Color3.fromRGB(86, 140, 255),
     accentHot = Color3.fromRGB(112, 159, 255),
     accentDim = Color3.fromRGB(28, 40, 66),
@@ -138,7 +175,19 @@ local function applyAccent(hex)
     local lum = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
     T.onAccent = lum > 0.62 and Color3.fromRGB(14, 16, 20) or Color3.fromRGB(255, 255, 255)
 end
-applyAccent("568cff")
+
+-- Sets the ramp first, then the accent the theme ships with. Pass hex = false
+-- to keep whatever accent the user picked.
+local function applyTheme(name, keepAccent)
+    local th = THEMES[name] or THEMES.midnight
+    T.base, T.rail, T.surface = rgb3(th.base), rgb3(th.rail), rgb3(th.surface)
+    T.raised, T.hover = rgb3(th.raised), rgb3(th.hover)
+    T.hair, T.hairHot = rgb3(th.hair), rgb3(th.hairHot)
+    T.text, T.dim, T.faint = rgb3(th.text), rgb3(th.dim), rgb3(th.faint)
+    applyAccent(keepAccent and T.accent:ToHex() or th.accent)
+    T.currentTheme = name
+end
+applyTheme("midnight")
 
 -- ---------------------------------------------------------------------------
 -- config model
@@ -208,6 +257,23 @@ local function setStatus(ok, fmt, ...)
     if not good then msg = tostring(fmt) end
     S.ok, S.status = ok and true or false, tostring(msg)
     log("%s", S.status)
+end
+
+-- Toasts: short confirmations in the top-right corner. Four at most, newest
+-- on top, each slides in from the right and fades out on its last fifth.
+-- Everything the window already reports stays in the status line; a toast is
+-- only for things worth interrupting for.
+local TOASTS = {}
+local TOAST_LIFE = 3.2
+local function toast(text, kind)
+    TOASTS[#TOASTS + 1] = {text = tostring(text), kind = kind or "ok", at = tick()}
+    while #TOASTS > 4 do table.remove(TOASTS, 1) end
+    return true
+end
+local function pruneToasts(now)
+    for i = #TOASTS, 1, -1 do
+        if now - TOASTS[i].at > TOAST_LIFE then table.remove(TOASTS, i) end
+    end
 end
 
 local function index()
@@ -526,7 +592,11 @@ local Cfg = {
     toggle = 0xA1, accent = "568cff", autoapply = true,
     safe = false, panic = nil, mouseOffset = 0,
     strictEngine = false, notify = true, images = true,
+    theme = "midnight", customAccent = false,
 }
+
+local KNOWN_THEME = {}
+for _, k in ipairs(THEME_ORDER) do KNOWN_THEME[k] = true end
 
 local function loadSettings()
     if not isfile(SETTINGS) then return false end
@@ -542,6 +612,9 @@ local function loadSettings()
     Cfg.panic = (pk and pk ~= 0 and KEY_NAMES[pk]) and pk or nil
     local mo = num("mouseoffset", -200, 200)
     if mo then Cfg.mouseOffset = mo end
+    local th = body:match("theme%s*=%s*(%a+)")
+    if th and KNOWN_THEME[th] then Cfg.theme = th end
+    Cfg.customAccent = body:match("customaccent%s*=%s*1") == "1"
     local ac = body:match("accent%s*=%s*(%x%x%x%x%x%x)")
     if ac then
         for _, a in ipairs(ACCENTS) do if a == ac then Cfg.accent = ac break end end
@@ -556,8 +629,8 @@ end
 
 local function saveSettings()
     pcall(writefile, SETTINGS, string.format(
-        "toggle=%d\npanic=%d\naccent=%s\nautoapply=%d\nsafe=%d\nstrictengine=%d\nnotify=%d\nimages=%d\nmouseoffset=%d\n",
-        Cfg.toggle, Cfg.panic or 0, Cfg.accent,
+        "toggle=%d\npanic=%d\naccent=%s\ntheme=%s\ncustomaccent=%d\nautoapply=%d\nsafe=%d\nstrictengine=%d\nnotify=%d\nimages=%d\nmouseoffset=%d\n",
+        Cfg.toggle, Cfg.panic or 0, Cfg.accent, Cfg.theme, Cfg.customAccent and 1 or 0,
         Cfg.autoapply and 1 or 0, Cfg.safe and 1 or 0,
         Cfg.strictEngine and 1 or 0, Cfg.notify and 1 or 0,
         Cfg.images and 1 or 0, Cfg.mouseOffset))
@@ -772,12 +845,14 @@ local function applyConfig(panic)
 
     if ok then
         setStatus(true, "%s", tostring(note))
+        toast(tostring(note), "ok")
         if not panic then
             local cur = isfile(FILE) and readfile(FILE) or nil
             if type(cur) == "string" then S.base = cur end
         end
     else
         local stage = Busy.stage or "unknown"
+        toast("Apply failed at " .. stage, "bad")
         crumb("run: failed at " .. stage .. " - " .. tostring(note):sub(1, 100))
         setStatus(false, "%s failed - %s", stage, tostring(note):sub(1, 140))
     end
@@ -1619,6 +1694,8 @@ local function pageCosmetics(x, y, w, h)
     end
 end
 
+local colorField
+
 local EXTRAS = {
     {section = "skybox", key = "Preset", label = "Sky", kind = "choice",
      values = {false,"blue","space","graveyard","sudden death","station","westown","black","gray",
@@ -1672,16 +1749,10 @@ local function pageExtras(x, y, w, h)
                     guarded(function() setMapping(e.section, e.key, v and tostring(v) or nil) end, tostring(v))
                 end
             elseif e.kind == "hex" then
-                textbox("hex_" .. i, x + w - 302, ry + 8, 152, 30, "rrggbb")
-                if button("hexb" .. i, x + w - 142, ry + 8, 116, 30, "Set") then
-                    local v = trim(S.inputs["hex_" .. i] or ""):gsub("^#", ""):lower()
-                    if v:match("^%x%x%x%x%x%x$") then
-                        guarded(function() setMapping(e.section, e.key, v) end, v)
-                        setStatus(true, "%s set", e.label)
-                    else
-                        setStatus(false, "Colours are six hex digits")
-                    end
-                end
+                colorField("hexcf" .. i, x + w - 302, ry + 8, 276, cur, function(v)
+                    guarded(function() setMapping(e.section, e.key, v) end, v)
+                    setStatus(true, "%s set to #%s", e.label, v)
+                end)
             else
                 textbox("txt_" .. i, x + w - 302, ry + 8, 152, 30, "asset id")
                 if button("txtb" .. i, x + w - 142, ry + 8, 116, 30, "Set") then
@@ -1739,7 +1810,7 @@ local function pageLibrary(x, y, w, h)
         end
     end
     if button("sn", bx + (bw + 8) * 3, cy, bw, 32, "Save now") then
-        if saveConfig() then setStatus(true, "Saved - press Apply") end
+        if saveConfig() then setStatus(true, "Saved - press Apply"); toast("Config written") end
     end
 
     cy = cy + 50
@@ -1853,7 +1924,27 @@ local function pageSettings(x, y, w, h)
     if s5 then Cfg.notify = s5 == 2; saveSettings() end
     advance()
 
-    row("Accent", "buttons, highlights, the selected row")
+    row("Theme", "the whole window: surfaces, borders and type")
+    for i, key in ipairs(THEME_ORDER) do
+        local th = THEMES[key]
+        local sx = rightEdge - 10 - (#THEME_ORDER - i) * 34 - 6
+        local on = Cfg.theme == key
+        rect(sx, cy + 6, 28, 20, rgb3(th.surface), 5, 6)
+        rect(sx, cy + 20, 28, 6, hexColor(th.accent), 6, 3)
+        stroke(sx, cy + 6, 28, 20, on and T.text or T.hair, 4, 6)
+        if over(sx - 3, cy + 3, 34, 26) then stroke(sx - 2, cy + 4, 32, 24, T.hairHot, 4, 8) end
+        if clicked(sx - 3, cy + 3, 34, 26) then
+            Cfg.theme = key
+            Cfg.customAccent = false
+            Cfg.accent = th.accent
+            applyTheme(key)
+            saveSettings()
+            toast("Theme: " .. th.label)
+        end
+    end
+    advance()
+
+    row("Accent", Cfg.customAccent and "your own colour (overrides the theme)" or "the theme's colour")
     for i, hex in ipairs(ACCENTS) do
         local sx = rightEdge - 10 - (#ACCENTS - i) * 26 - 8
         rect(sx, cy + 8, 16, 16, hexColor(hex), 5, 8)
@@ -1861,6 +1952,7 @@ local function pageSettings(x, y, w, h)
         if over(sx - 5, cy + 3, 26, 26) then stroke(sx - 4, cy + 4, 24, 24, T.hairHot, 4, 12) end
         if clicked(sx - 5, cy + 3, 26, 26) then
             Cfg.accent = hex
+            Cfg.customAccent = true
             applyAccent(hex)
             saveSettings()
         end
@@ -1945,6 +2037,99 @@ local function drawClose(x, y)
     line(x + 10, y + 7, x + 18, y + 17, c, 7, 2)
     line(x + 18, y + 7, x + 10, y + 17, c, 7, 2)
     if clicked(x, y, w, h) then S.closeRequested = true end
+end
+
+-- Toasts, drawn on the screen rather than inside the window, so they show
+-- even when it is closed. Newest on top; each has a thin progress bar that
+-- runs down for its last second.
+local TOAST_W = 226
+local function drawToasts()
+    local now = tick()
+    pruneToasts(now)
+    if #TOASTS == 0 then return end
+    local v = viewport()
+    local right = v.X - 18
+    local top = 18
+    for i = #TOASTS, 1, -1 do
+        local t = TOASTS[i]
+        local age = now - t.at
+        local inT = math.min(1, age / 0.16)
+        local outT = math.max(0, math.min(1, (TOAST_LIFE - age) / 0.6))
+        local a = math.min(inT, outT)
+        if a > 0.01 then
+            local slide = (1 - inT) * 20
+            local th = 34
+            local x = right - TOAST_W + slide
+            local y = top + (#TOASTS - i) * (th + 6)
+            rect(x, y, TOAST_W, th, T.raised, 40, 8, 0.96 * a)
+            rect(x, y, 3, th, t.kind == "bad" and T.bad or (t.kind == "warn" and T.warn or T.good), 41, 2, a)
+            text(fitText(t.text, TOAST_W - 22, 11), x + 12, y + 10, T.text, 11, 42)
+            local left = math.max(0, 1 - age / TOAST_LIFE)
+            rect(x, y + th - 2, TOAST_W * left, 2, T.accentDim, 41, 1, a)
+        end
+    end
+end
+
+-- A colour field: swatch, current hex, and a picker that opens under it.
+-- Hue strip on top, saturation/value grid under it, live preview, Use/Cancel.
+-- Only one picker is open at a time, and it lives in S.picker so a redraw
+-- never loses the selection.
+function colorField(id, x, y, w, hex, onPick)
+    local on = S.picker ~= nil and S.picker.id == id
+    local hv = hover("cf:" .. id, over(x, y, w, 30))
+    rect(x, y, w, 30, mix(T.raised, T.hover, hv), 3, 7)
+    stroke(x, y, w, 30, on and T.accent or T.hair, 4, 7)
+    rect(x + 6, y + 7, 16, 16, hexColor(hex, T.accent), 5, 4)
+    text("#" .. tostring(hex or "------"), x + 30, y + 9, T.dim, 11, 5)
+    if clicked(x, y, w, 30) then
+        if on then
+            S.picker = nil
+        else
+            local c = hexColor(hex, T.accent)
+            local h, s, v = c:ToHSV()
+            S.picker = {id = id, h = h, s = s, v = v, onPick = onPick}
+        end
+    end
+    if not on then return end
+
+    local vp = viewport()
+    local pw, ph = 236, 186
+    local px = math.max(8, math.min(x, vp.X - pw - 20))
+    local py = y + 34
+    rect(px, py, pw, ph, T.raised, 60, 8)
+    stroke(px, py, pw, ph, T.hairHot, 61, 8)
+
+    for i = 0, 23 do
+        local gx = px + 10 + i * 8
+        rect(gx, py + 10, 9, 12, Color3.fromHSV(i / 24, 0.9, 1), 62, 1)
+        if M.press and over(gx, py + 10, 9, 12) then S.picker.h = (i + 0.5) / 24 end
+    end
+
+    for si = 0, 7 do
+        for vi = 0, 5 do
+            local gx, gy = px + 10 + si * 24, py + 30 + vi * 12
+            rect(gx, gy, 25, 13, Color3.fromHSV(S.picker.h, si / 7, vi / 5), 62, 1)
+            if math.abs(S.picker.s - si / 7) < 0.08 and math.abs(S.picker.v - vi / 5) < 0.1 then
+                stroke(gx, gy, 25, 13, T.text, 63, 1)
+            end
+            if M.press and over(gx, gy, 25, 13) then
+                S.picker.s, S.picker.v = si / 7, vi / 5
+            end
+        end
+    end
+
+    local c = Color3.fromHSV(S.picker.h, S.picker.s, S.picker.v)
+    local hexNow = string.lower(c:ToHex())
+    rect(px + 10, py + 110, 58, 26, c, 62, 5)
+    text("#" .. hexNow, px + 76, py + 118, T.text, 11, 62)
+
+    if button("cfok:" .. id, px + 10, py + 148, 104, 26, "Use", true) then
+        if S.picker.onPick then S.picker.onPick(hexNow) end
+        S.picker = nil
+    end
+    if button("cfno:" .. id, px + 122, py + 148, 104, 26, "Cancel") then
+        S.picker = nil
+    end
 end
 
 local function drawShell()
@@ -2054,7 +2239,7 @@ local function drawShell()
     text(fit(S.status, room, 11), cx + 36, fy + 22, Busy.on and T.dim or (S.ok and T.dim or T.bad), 11, 5)
 
     if button("save", saveX, fy + 14, saveW, 30, "Save", false, not S.dirty) then
-        if saveConfig() then setStatus(true, "Saved - press Apply") end
+        if saveConfig() then setStatus(true, "Saved - press Apply"); toast("Config written") end
     end
     if button("apply", applyX, fy + 14, applyW, 30, Busy.on and "Working" or "Apply", true, Busy.on) then
         task.spawn(function() applyConfig(false) end)
@@ -2099,6 +2284,8 @@ local function frame()
     if BIND then
         captureBind()
         if M.press then BIND = nil end
+    elseif S.picker and keyHit(0x1B) then
+        S.picker = nil
     elseif keyHit(Cfg.toggle) then
         OPEN = not OPEN
         focus = nil
@@ -2129,6 +2316,7 @@ local function frame()
 
     beginFrame()
     drawShell()
+    drawToasts()
     endFrame()
     imgFlush()
 
@@ -2204,7 +2392,7 @@ end)
 
 pcall(loadSettings)
 pcall(loadConfig)
-applyAccent(Cfg.accent)
+applyTheme(Cfg.theme, Cfg.customAccent)
 
 _G.__ASCENDANT = {
     stop = stop,
