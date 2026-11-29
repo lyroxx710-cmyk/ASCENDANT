@@ -20,7 +20,10 @@ local PINFILE   = "ascendant_engine_pin.txt"
 local IMGDIR    = "ascendant_img"
 local RIVALS_ID = 6035872082
 
-local UI_URL = "https://raw.githubusercontent.com/KnullXDgt/Orvion-UI-Library/main/source.luau"
+local UI_URLS = {
+    "https://raw.githubusercontent.com/KnullXDgt/Orvion-UI-Library/main/source.luau",
+    "https://raw.githubusercontent.com/KnullXDgt/Orvion-UI-Library/main/main.lua",
+}
 
 local ENGINE_FILES = {
     "RivalsSkinSwapper.lua",
@@ -988,14 +991,40 @@ end
 
 local UI = nil
 
+-- Each step reports what it actually got, so a failure here names itself
+-- instead of ending in "nil".
 local function boot()
-    local ok, err = pcall(function()
-        UI = loadstring(game:HttpGet(UI_URL))()
-    end)
-    if not ok or type(UI) ~= "table" then
-        warn("[ASCENDANT] UI library failed to load: " .. tostring(err))
+    local body, used
+    for _, url in ipairs(UI_URLS) do
+        local ok, got = pcall(function() return game:HttpGet(url) end)
+        if ok and type(got) == "string" and #got > 2000 then
+            body, used = got, url
+            break
+        end
+    end
+    if not body then
+        warn("[ASCENDANT] UI download failed on all " .. #UI_URLS .. " paths")
         return false
     end
+    warn("[ASCENDANT] UI source: " .. #body .. " bytes from " .. used)
+
+    local fn, cerr = loadstring(body)
+    if type(fn) ~= "function" then
+        warn("[ASCENDANT] UI did not compile: " .. tostring(cerr))
+        local head = body:sub(1, 80):gsub("%s+", " ")
+        warn("[ASCENDANT] source starts with: " .. head)
+        return false
+    end
+    local ok, res = pcall(fn)
+    if not ok then
+        warn("[ASCENDANT] UI errored while running: " .. tostring(res))
+        return false
+    end
+    if type(res) ~= "table" then
+        warn("[ASCENDANT] UI returned " .. type(res) .. ", expected a table")
+        return false
+    end
+    UI = res
     return true
 end
 
