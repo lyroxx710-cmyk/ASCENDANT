@@ -32,7 +32,7 @@
 --   Weapon | Owned > Target      render one owned skin as another
 --   [Section]                    one section per extra
 
-local VERSION  = "5.0.0"
+local VERSION  = "5.0.1"
 
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
@@ -837,6 +837,28 @@ local function crc32(s)
     return bxor(crc, 0xFFFFFFFF)
 end
 
+-- engine/main.lua line 153 is:
+--
+--     if not pcall(memory_read, "int", game.Address) then
+--         return
+--     end
+--
+-- so on an executor without memory_read and Instance.Address the engine loads,
+-- returns immediately and sets nothing. The old code then sat waiting 150
+-- seconds for a state table that was never coming and blamed the timeout. This
+-- is checked before anything is downloaded, and names the missing piece.
+local function engineCanRun()
+    if type(rawget(env, "memory_read")) ~= "function" then
+        return false, "the engine swaps models by writing process memory and needs memory_read, "
+            .. "which this executor does not have"
+    end
+    local ok, address = pcall(function() return game.Address end)
+    if not ok or address == nil then
+        return false, "the engine needs Instance.Address, which this executor does not expose"
+    end
+    return true, "ok"
+end
+
 local function localEngine()
     for _, path in ipairs(ENGINE_FILES) do
         local body = fileRead(path)
@@ -911,6 +933,12 @@ local function upstreamBusy()
 end
 
 local function applyConfig(panic)
+    local canRun, reason = engineCanRun()
+    if not canRun then
+        setStatus(false, "Cannot apply - %s", reason)
+        if notify then notify("This executor cannot run the engine", reason, "triangle-alert", 10) end
+        return false
+    end
     local context, why = applyContext()
     if not context then
         why = why or "Join a match and let the weapon models load"
@@ -1678,6 +1706,20 @@ skinDropdown = SkinsTab:Dropdown({
         end
         refreshSkinSummary()
         showPreview(weapon, currentSkin(weapon))
+    end,
+})
+
+-- Picking a skin only edits the config in memory. The old Matcha window had a
+-- Save & Apply button pinned to the footer of every page, so that was never
+-- felt; putting it on an Engine tab of its own meant you could choose a skin,
+-- close the window and have nothing happen, with nothing saying so. The button
+-- belongs where the choice is made.
+SkinsTab:Button({
+    Title = "Save and apply",
+    Desc = "Nothing reaches the game until you press this",
+    Icon = "play",
+    Callback = function()
+        runJob("Applying...", function() applyConfig(false) end)
     end,
 })
 
@@ -3067,6 +3109,16 @@ task.spawn(function()
     refreshCosLists()
     setStatus(ok, "%s", Cat.note)
     notify(ok and "Ready" or "Lists offline", Cat.note, ok and "circle-check" or "triangle-alert", 6)
+
+    -- Say up front whether the engine can run here at all. Finding that out by
+    -- picking a skin, pressing apply and waiting is the worst way to learn it.
+    local canRun, reason = engineCanRun()
+    if not canRun then
+        setStatus(false, "The window works, but this executor cannot run the engine - %s", reason)
+        notify("Skins will not apply here", reason
+            .. ". Everything else on this window still works: the config is written and "
+            .. "an executor that has memory access will apply it.", "triangle-alert", 14)
+    end
 end)
 
 -- Apply once per server, as soon as the weapon models are there.
