@@ -1,5 +1,5 @@
 -- ETHERIUM -- RIVALS cosmetics
--- v4.0.1
+-- v4.0.2
 --
 -- Chrome by Cascade (cascadeui/Cascade, MIT), vendored at ui/cascade.lua.
 -- Cascade is a macOS Sequoia interface library: traffic-light window controls,
@@ -11,7 +11,7 @@
 --   Engine | Owned > Target   and   Weapon = Skin
 -- Changing that format breaks the thing that actually applies the skins.
 
-local VERSION  = "4.0.1"
+local VERSION  = "4.0.2"
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
 local SETTINGS = "etherium_settings.txt"
@@ -27,8 +27,12 @@ local RIVALS_ID = 6035872082
 -- Some sandboxes hand you Instance and game but strip the value types. The
 -- Cascade build touches ColorSequence and NumberSequence while it is still
 -- defining its themes, so the window dies on line one of the first theme.
--- These only ever run when the global is nil, so a real Roblox environment is
--- never touched. They are inert: they hold keypoints and survive assignment.
+--
+-- These are injected as leading locals in the Cascade source itself. That was
+-- not the first choice: setfenv and getgenv are the clean routes and Matcha has
+-- neither. A local declared at the top of a chunk is in scope for the whole
+-- chunk, so the body resolves the stand-in without touching any environment.
+-- Nothing here runs on a real Roblox client, where every type is present.
 
 if typeof == nil then typeof = function(v) return type(v) end end
 if warn == nil then warn = function(...) print(...) end end
@@ -41,104 +45,81 @@ if task == nil then
     }
 end
 
-local SHIMS = {}
-do
-    local function seq(kind)
-        return {
-            new = function(v)
-                if type(v) == "table" and v.Keypoints then return v end
-                if type(v) ~= "table" then
-                    v = {{Time = 0, Value = v}, {Time = 1, Value = v}}
-                end
-                return {Keypoints = v}
-            end,
-        }
-    end
+local SHIM_ORDER = {
+    "ColorSequenceKeypoint", "ColorSequence",
+    "NumberSequenceKeypoint", "NumberSequence",
+    "NumberRange", "Rect", "TweenInfo", "Font", "Vector3", "CFrame",
+}
 
-    if ColorSequenceKeypoint == nil then
-        SHIMS.ColorSequenceKeypoint = {
-            new = function(t, c) return {Time = t or 0, Value = c} end,
-        }
-    end
-    if ColorSequence == nil then SHIMS.ColorSequence = seq("color") end
+local SHIM_SRC = {
+    ColorSequenceKeypoint = "local ColorSequenceKeypoint = {new = function(t, c) "
+        .. "return {Time = t or 0, Value = c} end}",
 
-    if NumberSequenceKeypoint == nil then
-        SHIMS.NumberSequenceKeypoint = {
-            new = function(t, v, e)
-                return {Time = t or 0, Value = v or 0, Envelope = e or 0}
-            end,
-        }
-    end
-    if NumberSequence == nil then SHIMS.NumberSequence = seq("number") end
+    ColorSequence = "local ColorSequence = {new = function(v) "
+        .. "if type(v) == 'table' and v.Keypoints then return v end "
+        .. "if type(v) ~= 'table' then v = {{Time = 0, Value = v}, {Time = 1, Value = v}} end "
+        .. "return {Keypoints = v} end}",
 
-    if NumberRange == nil then
-        SHIMS.NumberRange = {new = function(a, b) return {Min = a, Max = b or a} end}
-    end
-    if Rect == nil then
-        SHIMS.Rect = {
-            new = function(x1, y1, x2, y2)
-                return {Min = {X = x1 or 0, Y = y1 or 0}, Max = {X = x2 or 0, Y = y2 or 0}}
-            end,
-        }
-    end
-    if TweenInfo == nil then
-        SHIMS.TweenInfo = {new = function(...) return {...} end}
-    end
-    if Font == nil then
-        SHIMS.Font = {new = function(family, weight) return {Family = family, Weight = weight} end}
-    end
-    if Vector3 == nil then
-        SHIMS.Vector3 = {new = function(x, y, z) return {X = x or 0, Y = y or 0, Z = z or 0} end}
-    end
-    if CFrame == nil then
-        SHIMS.CFrame = {
-            new = function(...) return {...} end,
-            Angles = function(x, y, z) return {X = x or 0, Y = y or 0, Z = z or 0} end,
-        }
-    end
+    NumberSequenceKeypoint = "local NumberSequenceKeypoint = {new = function(t, v, e) "
+        .. "return {Time = t or 0, Value = v or 0, Envelope = e or 0} end}",
+
+    NumberSequence = "local NumberSequence = {new = function(v) "
+        .. "if type(v) == 'table' and v.Keypoints then return v end "
+        .. "if type(v) ~= 'table' then v = {{Time = 0, Value = v}, {Time = 1, Value = v}} end "
+        .. "return {Keypoints = v} end}",
+
+    NumberRange = "local NumberRange = {new = function(a, b) return {Min = a, Max = b or a} end}",
+
+    Rect = "local Rect = {new = function(x1, y1, x2, y2) "
+        .. "return {Min = {X = x1 or 0, Y = y1 or 0}, Max = {X = x2 or 0, Y = y2 or 0}} end}",
+
+    TweenInfo = "local TweenInfo = {new = function(...) return {...} end}",
+
+    Font = "local Font = {new = function(family, weight) "
+        .. "return {Family = family, Weight = weight} end}",
+
+    Vector3 = "local Vector3 = {new = function(x, y, z) "
+        .. "return {X = x or 0, Y = y or 0, Z = z or 0} end}",
+
+    CFrame = "local CFrame = {new = function(...) return {...} end, "
+        .. "Angles = function(x, y, z) return {X = x or 0, Y = y or 0, Z = z or 0} end}",
+}
+
+-- Present in this script but absent in the Cascade chunk: only then is a
+-- stand-in worth injecting.
+local function missingIn(name)
+    if name == "ColorSequenceKeypoint" then return ColorSequenceKeypoint == nil end
+    if name == "ColorSequence" then return ColorSequence == nil end
+    if name == "NumberSequenceKeypoint" then return NumberSequenceKeypoint == nil end
+    if name == "NumberSequence" then return NumberSequence == nil end
+    if name == "NumberRange" then return NumberRange == nil end
+    if name == "Rect" then return Rect == nil end
+    if name == "TweenInfo" then return TweenInfo == nil end
+    if name == "Font" then return Font == nil end
+    if name == "Vector3" then return Vector3 == nil end
+    if name == "CFrame" then return CFrame == nil end
+    return false
 end
 
--- Loads a chunk and, when stand-ins are needed, gives that chunk an
--- environment which resolves the stand-ins first and the real globals second.
--- setfenv is the clean route; getgenv is the fallback for executors that
--- dropped it.
-local function loadChunk(src, chunkname)
-    local fn, err = loadstring(src, chunkname)
-    if type(fn) ~= "function" then return nil, err end
-
-    if next(SHIMS) == nil then return fn end
-
-    if type(setfenv) == "function" and type(getfenv) == "function" then
-        local ok, base = pcall(getfenv, 0)
-        if ok and type(base) == "table" then
-            local env = setmetatable({}, {
-                __index = function(_, k)
-                    local v = SHIMS[k]
-                    if v ~= nil then return v end
-                    return base[k]
-                end,
-            })
-            if pcall(setfenv, fn, env) then return fn end
-        end
+local shimLines, shimNames = {}, {}
+for _, name in ipairs(SHIM_ORDER) do
+    if missingIn(name) then
+        shimLines[#shimLines + 1] = SHIM_SRC[name]
+        shimNames[#shimNames + 1] = name
     end
+end
+local SHIM_PRELUDE = #shimLines > 0 and (table.concat(shimLines, "\n") .. "\n") or ""
 
-    if type(getgenv) == "function" then
-        local ok, g = pcall(getgenv)
-        if ok and type(g) == "table" then
-            for k, v in pairs(SHIMS) do pcall(function() g[k] = v end) end
-            return fn
-        end
-    end
-
-    return nil, "no environment to install stand-ins into"
+local function capabilities()
+    local function mark(label, v) return label .. (v ~= nil and "=yes" or "=no") end
+    return table.concat({
+        mark("Instance", Instance), mark("game", game), mark("Enum", Enum),
+        mark("Color3", Color3), mark("UDim2", UDim2), mark("task", task),
+        mark("setfenv", setfenv), mark("getfenv", getfenv), mark("getgenv", getgenv),
+        mark("getcustomasset", getcustomasset), mark("gethui", gethui),
+    }, " ")
 end
 
-local function shimNames()
-    local out = {}
-    for k in pairs(SHIMS) do out[#out + 1] = k end
-    table.sort(out)
-    return table.concat(out, ", ")
-end
 
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
@@ -887,33 +868,31 @@ local function bootUI()
         return nil
     end
 
-    local fn, cerr = loadChunk(body, "cascade")
+    local fn, cerr = loadstring(SHIM_PRELUDE .. body, "cascade")
     if type(fn) ~= "function" then
-        warn("[ETHERIUM] Cascade did not load: " .. tostring(cerr))
+        warn("[ETHERIUM] Cascade did not compile: " .. tostring(cerr))
+        warn("[ETHERIUM] environment: " .. capabilities())
         return nil
     end
 
     local ok, res = pcall(fn)
     if not ok then
         warn("[ETHERIUM] Cascade errored while running: " .. tostring(res))
+        warn("[ETHERIUM] environment: " .. capabilities())
         return nil
     end
 
     if type(res) ~= "table" or type(res.New) ~= "function" then
         warn("[ETHERIUM] Cascade returned " .. type(res) .. " with no New")
         warn("[ETHERIUM] source " .. #body .. " bytes from " .. tostring(via))
-        if next(SHIMS) ~= nil then
-            warn("[ETHERIUM] stand-ins installed: " .. shimNames())
-        else
-            warn("[ETHERIUM] every datatype was already present")
-        end
-        if Instance == nil then warn("[ETHERIUM] this environment has no Instance") end
-        if game == nil then warn("[ETHERIUM] this environment has no game") end
+        warn("[ETHERIUM] stand-ins: " ..
+            (#shimNames > 0 and table.concat(shimNames, ", ") or "none needed"))
+        warn("[ETHERIUM] environment: " .. capabilities())
         return nil
     end
 
-    if next(SHIMS) ~= nil then
-        warn("[ETHERIUM] stand-ins for: " .. shimNames())
+    if #shimNames > 0 then
+        warn("[ETHERIUM] stand-ins injected: " .. table.concat(shimNames, ", "))
     end
     return res
 end
