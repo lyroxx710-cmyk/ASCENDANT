@@ -1,5 +1,5 @@
 -- ETHERIUM -- RIVALS cosmetics
--- v4.0.0
+-- v4.0.1
 --
 -- Chrome by Cascade (cascadeui/Cascade, MIT), vendored at ui/cascade.lua.
 -- Cascade is a macOS Sequoia interface library: traffic-light window controls,
@@ -11,7 +11,7 @@
 --   Engine | Owned > Target   and   Weapon = Skin
 -- Changing that format breaks the thing that actually applies the skins.
 
-local VERSION  = "4.0.0"
+local VERSION  = "4.0.1"
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
 local SETTINGS = "etherium_settings.txt"
@@ -20,6 +20,126 @@ local CRUMB    = "etherium_crash.txt"
 local IMGDIR   = "etherium_img"
 
 local RIVALS_ID = 6035872082
+
+-- ---------------------------------------------------------------------------
+-- datatype stand-ins
+-- ---------------------------------------------------------------------------
+-- Some sandboxes hand you Instance and game but strip the value types. The
+-- Cascade build touches ColorSequence and NumberSequence while it is still
+-- defining its themes, so the window dies on line one of the first theme.
+-- These only ever run when the global is nil, so a real Roblox environment is
+-- never touched. They are inert: they hold keypoints and survive assignment.
+
+if typeof == nil then typeof = function(v) return type(v) end end
+if warn == nil then warn = function(...) print(...) end end
+if task == nil then
+    task = {
+        spawn = function(f, ...) return coroutine.resume(coroutine.create(f), ...) end,
+        defer = function(f, ...) return coroutine.resume(coroutine.create(f), ...) end,
+        delay = function(_, f, ...) return coroutine.resume(coroutine.create(f), ...) end,
+        wait  = function() end,
+    }
+end
+
+local SHIMS = {}
+do
+    local function seq(kind)
+        return {
+            new = function(v)
+                if type(v) == "table" and v.Keypoints then return v end
+                if type(v) ~= "table" then
+                    v = {{Time = 0, Value = v}, {Time = 1, Value = v}}
+                end
+                return {Keypoints = v}
+            end,
+        }
+    end
+
+    if ColorSequenceKeypoint == nil then
+        SHIMS.ColorSequenceKeypoint = {
+            new = function(t, c) return {Time = t or 0, Value = c} end,
+        }
+    end
+    if ColorSequence == nil then SHIMS.ColorSequence = seq("color") end
+
+    if NumberSequenceKeypoint == nil then
+        SHIMS.NumberSequenceKeypoint = {
+            new = function(t, v, e)
+                return {Time = t or 0, Value = v or 0, Envelope = e or 0}
+            end,
+        }
+    end
+    if NumberSequence == nil then SHIMS.NumberSequence = seq("number") end
+
+    if NumberRange == nil then
+        SHIMS.NumberRange = {new = function(a, b) return {Min = a, Max = b or a} end}
+    end
+    if Rect == nil then
+        SHIMS.Rect = {
+            new = function(x1, y1, x2, y2)
+                return {Min = {X = x1 or 0, Y = y1 or 0}, Max = {X = x2 or 0, Y = y2 or 0}}
+            end,
+        }
+    end
+    if TweenInfo == nil then
+        SHIMS.TweenInfo = {new = function(...) return {...} end}
+    end
+    if Font == nil then
+        SHIMS.Font = {new = function(family, weight) return {Family = family, Weight = weight} end}
+    end
+    if Vector3 == nil then
+        SHIMS.Vector3 = {new = function(x, y, z) return {X = x or 0, Y = y or 0, Z = z or 0} end}
+    end
+    if CFrame == nil then
+        SHIMS.CFrame = {
+            new = function(...) return {...} end,
+            Angles = function(x, y, z) return {X = x or 0, Y = y or 0, Z = z or 0} end,
+        }
+    end
+end
+
+-- Loads a chunk and, when stand-ins are needed, gives that chunk an
+-- environment which resolves the stand-ins first and the real globals second.
+-- setfenv is the clean route; getgenv is the fallback for executors that
+-- dropped it.
+local function loadChunk(src, chunkname)
+    local fn, err = loadstring(src, chunkname)
+    if type(fn) ~= "function" then return nil, err end
+
+    if next(SHIMS) == nil then return fn end
+
+    if type(setfenv) == "function" and type(getfenv) == "function" then
+        local ok, base = pcall(getfenv, 0)
+        if ok and type(base) == "table" then
+            local env = setmetatable({}, {
+                __index = function(_, k)
+                    local v = SHIMS[k]
+                    if v ~= nil then return v end
+                    return base[k]
+                end,
+            })
+            if pcall(setfenv, fn, env) then return fn end
+        end
+    end
+
+    if type(getgenv) == "function" then
+        local ok, g = pcall(getgenv)
+        if ok and type(g) == "table" then
+            for k, v in pairs(SHIMS) do pcall(function() g[k] = v end) end
+            return fn
+        end
+    end
+
+    return nil, "no environment to install stand-ins into"
+end
+
+local function shimNames()
+    local out = {}
+    for k in pairs(SHIMS) do out[#out + 1] = k end
+    table.sort(out)
+    return table.concat(out, ", ")
+end
+
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
 
@@ -757,28 +877,43 @@ end
 local cascade
 
 local function bootUI()
-    local body
+    local body, via
     for _, url in ipairs(UI_URLS) do
         local got = fetch(url)
-        if type(got) == "string" and #got > 50000 then body = got break end
+        if type(got) == "string" and #got > 50000 then body, via = got, url break end
     end
     if not body then
         warn("[ETHERIUM] Cascade download failed on both paths")
         return nil
     end
-    local fn, cerr = loadstring(body, "cascade")
+
+    local fn, cerr = loadChunk(body, "cascade")
     if type(fn) ~= "function" then
-        warn("[ETHERIUM] Cascade did not compile: " .. tostring(cerr))
+        warn("[ETHERIUM] Cascade did not load: " .. tostring(cerr))
         return nil
     end
+
     local ok, res = pcall(fn)
     if not ok then
-        warn("[ETHERIUM] Cascade errored while loading: " .. tostring(res))
+        warn("[ETHERIUM] Cascade errored while running: " .. tostring(res))
         return nil
     end
+
     if type(res) ~= "table" or type(res.New) ~= "function" then
         warn("[ETHERIUM] Cascade returned " .. type(res) .. " with no New")
+        warn("[ETHERIUM] source " .. #body .. " bytes from " .. tostring(via))
+        if next(SHIMS) ~= nil then
+            warn("[ETHERIUM] stand-ins installed: " .. shimNames())
+        else
+            warn("[ETHERIUM] every datatype was already present")
+        end
+        if Instance == nil then warn("[ETHERIUM] this environment has no Instance") end
+        if game == nil then warn("[ETHERIUM] this environment has no game") end
         return nil
+    end
+
+    if next(SHIMS) ~= nil then
+        warn("[ETHERIUM] stand-ins for: " .. shimNames())
     end
     return res
 end
