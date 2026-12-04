@@ -1,20 +1,25 @@
-# ASCENDANT
+# ETHERIUM
 
 Cosmetics window for Roblox shooters. First module: RIVALS.
 
 Writes `rivals_config.lua`, stages picks, and runs the game's changer engine
 with a CRC pin. Client-side only — nobody else sees the result.
 
-The window is [Fluent-modded](https://github.com/StyearX/Fluent-modded) by
-StyearX, vendored at `ui/fluent.lua` so this repo never reaches into somebody
-else's tree at run time. The skin browser is ours: no library ships a grid of
-pictures, and a skin changer without pictures is a list of names.
+The interface is [Cascade](https://github.com/cascadeui/Cascade) by biggaboy212
+(Luau, MIT), vendored at `ui/cascade.lua` so this repo never reaches into
+somebody else's tree at run time. Cascade is built on macOS Sequoia: traffic-light
+window controls, a translucent sidebar, native switches, pull-down menus and
+SF Symbol iconography.
+
+The skin browser is ours, registered as a Cascade component — so it inherits the
+live theme, the accent colour and the corner language instead of carrying a
+palette of its own.
 
 ## Layout
 
 ```
-src/ASCENDANT.lua              clean source
-ui/fluent.lua                  vendored Fluent-modded, single-file build
+src/ETHERIUM.lua               clean source
+ui/cascade.lua                 vendored Cascade v1.4.0, single-file build (MIT)
 engine/main.lua                the changer engine, CRC pinned to 6432b2f1
 tools/obfuscate.ps1            build: string encryption, comment strip, whole-file wrap
 releases/manifest.json         version, size, sha256
@@ -25,7 +30,7 @@ releases/v<x.y.z>/             generated, never edit by hand
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\obfuscate.ps1 `
-    -In src\ASCENDANT.lua -Out releases\v3.0.0\ASCENDANT.lua -Wrap
+    -In src\ETHERIUM.lua -Out releases\v4.0.0\ETHERIUM.lua -Wrap
 ```
 
 Three stages. Strings are XOR-encrypted with a per-build key. Comments go.
@@ -34,26 +39,35 @@ chunk and XORed with `(key + position * 7) mod 256`, written as decimal escapes.
 No identifier, keyword or string survives in the shipped file — it is a byte
 blob and a decoder. A build-time checksum refuses to run if any byte is edited.
 
-## Publish
-
-```bash
-git tag v3.0.0
-git push origin v3.0.0
-```
-
 ## Load
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/latest/ASCENDANT.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/latest/ETHERIUM.lua"))()
 ```
 
-Right Shift shows and hides the window. Everything on disk:
+Right shift shows and hides the window. Everything on disk:
 
 ```
 rivals_config.lua              the engine's config, untouched format
 rivals_config.backup.lua       previous save
-ascendant_settings.txt         your toggles
-ascendant_history.txt          last 10 configs
-ascendant_crash.txt            which engine step died, if one did
-ascendant_img/                 downloaded skin thumbnails
+etherium_settings.txt          theme, accent, toggles
+etherium_history.txt           last 10 configs
+etherium_crash.txt             which engine step died, if one did
+etherium_img/                  downloaded skin thumbnails
 ```
+
+## Config format
+
+Fixed by the engine, not by this window:
+
+```
+Weapon=Skin                   equip a skin
+Weapon | Owned > Target       render one skin as another
+[Skybox]                      one section per extra
+Preset=galaxy
+```
+
+## Credits
+
+- [Cascade](https://github.com/cascadeui/Cascade) — biggaboy212, MIT
+- RIVALS skin catalog data — martinikaws.github.io/rivals-skins

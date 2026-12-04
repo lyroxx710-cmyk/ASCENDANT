@@ -1,6 +1,8 @@
 {
-    "version":  "3.0.1",
-    "path":  "releases/v3.0.1/ASCENDANT.lua",
-    "bytes":  298647,
-    "sha256":  "1d6ce00546e0f503e3619d58bc5eaa6d3a8afcbf16f5d7c045d5e74a0b2d926b"
+    "name":  "ETHERIUM",
+    "version":  "4.0.0",
+    "path":  "releases/v4.0.0/ETHERIUM.lua",
+    "bytes":  303370,
+    "sha256":  "fd112cc4b31b8b0fbe7e6b32ac6b279167ba91b81f9385157785b81fa00c1ba1",
+    "ui":  "ui/cascade.lua"
 }
