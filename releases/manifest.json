@@ -2,10 +2,10 @@
   "ui": "ui/cascade.lua",
   "modules": {
     "rivals": {
-      "version": "4.1.0",
-      "path": "releases/v4.1.0/ETHERIUM.lua",
-      "bytes": 381446,
-      "sha256": "87296c2c703b626152271bef04d79596db1563fe5c317414564d53d355c10caa"
+      "version": "4.1.1",
+      "path": "releases/v4.1.1/ETHERIUM.lua",
+      "bytes": 399448,
+      "sha256": "a0b69cff49fae1d9c6b00a137c4c9cce52bf24ebc51b15ba1cabe9fd8230a386"
     },
     "eb": {
       "version": "1.0.0",
