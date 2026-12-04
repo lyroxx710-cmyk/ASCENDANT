@@ -71,6 +71,56 @@ The engine is not made worse for good executors: on the instance path the
 offset hunting, the undo file and the string-holder bookkeeping are all gone,
 which is less code and fewer ways to fail.
 
+## The config contract, read out of the engine
+
+This is the whole surface the port has to honour. Taken from the section
+dispatch at `engine/main.lua:3345` and `parseConfigLine` at 2357.
+
+A header is `[Something]`. The name is lowered and matched by **substring**,
+in this order, first match wins:
+
+| Test on the lowered header | Section |
+|---|---|
+| `customwrap<N>` (N is one digit) | customwrap, slot N |
+| contains `health` | healthbar |
+| contains `button` | buttons |
+| contains `wrap` | wraps |
+| contains `sky` | skybox |
+| contains `light` | lighting |
+| contains `finisher` | finishers |
+| contains `charm` | charms |
+| contains `sound` | sounds |
+| contains `spoof` | spoof |
+| contains `tracer` | tracers |
+| contains `hand` | nohands |
+| exactly `scope` | scope |
+| contains `skin` | skins |
+| anything else | other, ignored |
+
+Before any header the section is **skins**.
+
+Line parsing:
+
+- A line is dropped when it is empty, starts with `--` or `#`, or is exactly
+  `return {` or `}`.
+- The separator is the first `=` **or** `:`.
+- A trailing `,` or `;` is stripped from the value.
+- Both sides are then unwrapped of `["..."]`, `['...']`, `[...]`, and of
+  surrounding `"` or `'`, then trimmed.
+- In **skins**, a line matching `W | Owned > Target` is a swap, and is only
+  kept when all three are non-empty and `Owned ~= Target`.
+- In **finishers** and **charms** a pair is only kept when `owned ~= target`.
+- Every other section lowercases the key and keeps the value as written.
+
+Ordering the engine depends on: plain `Weapon=Skin` jobs are queued first and
+the `W | Owned > Target` swaps are appended after them, so the swaps resolve
+last. The port has to keep that order or a config that equips and swaps the
+same skin stops working.
+
+Conflict rule: one model can only be the target of one line. The engine marks
+both sides of every applied pair in `touched` and skips a later line that
+reuses either, recording it in `skippedConflicts`.
+
 ## Order of work
 
 1. Core: config parsing, skin equips, skin swaps, the ModuleScript shuffle,
