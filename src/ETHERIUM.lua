@@ -11,7 +11,7 @@
 --   Engine | Owned > Target   and   Weapon = Skin
 -- Changing that format breaks the thing that actually applies the skins.
 
-local VERSION  = "4.0.4"
+local VERSION  = "4.1.0"
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
 local SETTINGS = "etherium_settings.txt"
@@ -279,6 +279,7 @@ local function kv(l)
     if l:match("^%s*%-%-") then return nil end
     local k, v = l:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
     if k and trim(k) ~= "" then return trim(k), trim(v) end
+    return nil
 end
 local function swapline(l)
     local w, o, t = l:match("^%s*([^|]-)%s*|%s*([^>]-)%s*>%s*(.-)%s*$")
@@ -286,14 +287,17 @@ local function swapline(l)
         w, o, t = trim(w), trim(o), trim(t)
         if w ~= "" and o ~= "" and t ~= "" then return w, o, t end
     end
+    return nil
 end
 
 -- ---------------------------------------------------------------------------
 -- state
 -- ---------------------------------------------------------------------------
 
+-- clean has to exist from the start: retext compares text() against it, and a
+-- nil there made the config read as dirty before it had even been loaded.
 local S = {
-    lines = {}, base = "", values = {}, swaps = {},
+    lines = {}, base = "", clean = "", values = {}, swaps = {},
     readable = false, dirty = false,
     status = "Starting", ok = true,
     weapon = nil,
@@ -346,8 +350,13 @@ local function text() return joined(S.lines) end
 local function retext() S.dirty = text() ~= S.clean end
 
 local function loadConfig()
-    local raw = isfile(FILE) and readfile(FILE) or ""
-    if type(raw) ~= "string" then raw = "" end
+    -- readfile throws on a locked or unreadable file. Unwrapped, that killed
+    -- the whole script before the window ever appeared.
+    local raw = ""
+    if isfile(FILE) then
+        local ok, body = pcall(readfile, FILE)
+        if ok and type(body) == "string" then raw = body end
+    end
     S.lines, S.base = lines(raw), raw
     index()
     S.clean = text()
@@ -562,15 +571,25 @@ local Cfg = {
     theme = "Dark", accent = "Blue",
 }
 
+-- The pattern has to capture the digit. Without the capture, match returns the
+-- whole matched text ("autoapply=1"), which never equals "1", so every one of
+-- these came back false on load and the saved toggles were thrown away on every
+-- launch. A missing key keeps the default instead of forcing one.
+local function flag(body, key, default)
+    local got = body:match(key .. "%s*=%s*([01])")
+    if got == nil then return default end
+    return got == "1"
+end
+
 local function loadSettings()
     if not isfile(SETTINGS) then return false end
     local ok, body = pcall(readfile, SETTINGS)
     if not ok or type(body) ~= "string" then return false end
-    Cfg.autoapply    = body:match("autoapply%s*=%s*1") == "1"
-    Cfg.safe         = body:match("safe%s*=%s*1") == "1"
-    Cfg.strictEngine = body:match("strictengine%s*=%s*1") == "1"
-    Cfg.notify       = body:match("notify%s*=%s*0") ~= "0"
-    Cfg.images       = body:match("images%s*=%s*0") ~= "0"
+    Cfg.autoapply    = flag(body, "autoapply", Cfg.autoapply)
+    Cfg.safe         = flag(body, "safe", Cfg.safe)
+    Cfg.strictEngine = flag(body, "strictengine", Cfg.strictEngine)
+    Cfg.notify       = flag(body, "notify", Cfg.notify)
+    Cfg.images       = flag(body, "images", Cfg.images)
     local th = body:match("theme%s*=%s*([^\r\n]+)")
     if th and trim(th) ~= "" then Cfg.theme = trim(th) end
     local ac = body:match("accent%s*=%s*([^\r\n]+)")
@@ -583,8 +602,11 @@ local function saveSettings()
         "autoapply=%d\nsafe=%d\nstrictengine=%d\nnotify=%d\nimages=%d\ntheme=%s\naccent=%s\n",
         Cfg.autoapply and 1 or 0, Cfg.safe and 1 or 0,
         Cfg.strictEngine and 1 or 0, Cfg.notify and 1 or 0, Cfg.images and 1 or 0,
-        tostring(Cfg.theme):gsub("[\r\n]", " "),
-        tostring(Cfg.accent):gsub("[\r\n]", " ")))
+        -- gsub returns the string AND a count. Unparenthesised in the last
+        -- argument slot it expands to both, so format was handed one argument
+        -- more than its pattern has slots.
+        (tostring(Cfg.theme):gsub("[\r\n]", " ")),
+        (tostring(Cfg.accent):gsub("[\r\n]", " "))))
 end
 
 -- ---------------------------------------------------------------------------
@@ -627,20 +649,65 @@ end
 -- ---------------------------------------------------------------------------
 
 -- Same trap: _G is the shared table, not the environment. bit32 is a plain
--- global, so read it as one or the engine CRC silently reports unavailable.
+-- global, so read it as one.
+--
+-- And several executors ship no bit32 at all. The old code gave up there and
+-- reported "crc unavailable", which meant the CRC pin -- the one thing standing
+-- between the installer and a swapped engine -- was never actually checked on
+-- those builds. The arithmetic fallback below is slower and always available;
+-- it produces 6432b2f1 for the pinned engine, same as the bit32 path.
 local b32 = bit32
 
+local CRC_TABLE
+
+local function buildCrcTable()
+    local function bxor(a, b)
+        local r, bit = 0, 1
+        while a > 0 or b > 0 do
+            local x, y = a % 2, b % 2
+            if x ~= y then r = r + bit end
+            a = (a - x) / 2
+            b = (b - y) / 2
+            bit = bit * 2
+        end
+        return r
+    end
+    local t = {}
+    for i = 0, 255 do
+        local c = i
+        for _ = 1, 8 do
+            if c % 2 == 1 then
+                c = bxor((c - 1) / 2, 0xEDB88320)
+            else
+                c = c / 2
+            end
+        end
+        t[i] = c
+    end
+    t.bxor = bxor
+    return t
+end
+
 local function crc32(s)
-    if not b32 then return nil end
+    if b32 then
+        local crc = 0xFFFFFFFF
+        for i = 1, #s do
+            crc = b32.bxor(crc, s:byte(i))
+            for _ = 1, 8 do
+                local mask = b32.band(crc, 1) == 1 and 0xFFFFFFFF or 0
+                crc = b32.bxor(b32.rshift(crc, 1), b32.band(0xEDB88320, mask))
+            end
+        end
+        return b32.bnot(crc) % 0x100000000
+    end
+
+    CRC_TABLE = CRC_TABLE or buildCrcTable()
+    local bxor = CRC_TABLE.bxor
     local crc = 0xFFFFFFFF
     for i = 1, #s do
-        crc = b32.bxor(crc, s:byte(i))
-        for _ = 1, 8 do
-            local mask = b32.band(crc, 1) == 1 and 0xFFFFFFFF or 0
-            crc = b32.bxor(b32.rshift(crc, 1), b32.band(0xEDB88320, mask))
-        end
+        crc = bxor(CRC_TABLE[bxor(crc % 256, s:byte(i))], math.floor(crc / 256))
     end
-    return b32.bnot(crc)
+    return bxor(crc, 0xFFFFFFFF)
 end
 
 local function hex8(n) return n and string.format("%08x", n) or "????????" end
@@ -662,6 +729,7 @@ local function localEngine()
             if ok and type(body) == "string" and #body > 1000 then return body, p end
         end
     end
+    return nil
 end
 
 local function engineSource()
@@ -698,16 +766,35 @@ local function weaponsFolder()
     return vm and vm:FindFirstChild("Weapons")
 end
 
+-- Instance.Address is an executor extension, not Roblox. The engine does
+-- pointer arithmetic on it, so where it is missing nothing downstream can work.
+-- The old code folded every failure into one nil and the window said "Join a
+-- match and let the weapon models load" forever, including on executors that
+-- were never going to run this engine. Each cause now has its own sentence.
 local function applyContext()
-    local ok, res = pcall(function()
-        if gameId() ~= RIVALS_ID or not game:IsLoaded() then return nil end
+    local ok, res, why = pcall(function()
+        if gameId() ~= RIVALS_ID then
+            return nil, "This is not RIVALS - join the game first"
+        end
+        if not game:IsLoaded() then
+            return nil, "The place is still loading"
+        end
         local job = game.JobId
-        if type(job) ~= "string" or job == "" then return nil end
+        if type(job) ~= "string" or job == "" then
+            return nil, "No server id yet - wait a moment"
+        end
         local wf = weaponsFolder()
-        if not wf or not wf.Address then return nil end
-        return {key = job .. ":" .. tostring(wf.Address), wf = wf.Address}
+        if not wf then
+            return nil, "Join a match and let the weapon models load"
+        end
+        local addr = wf.Address
+        if addr == nil then
+            return nil, "This executor does not expose Instance.Address, which the engine needs"
+        end
+        return {key = job .. ":" .. tostring(addr), wf = addr}, nil
     end)
-    return ok and res or nil
+    if not ok then return nil, "Could not read the weapon models: " .. tostring(res) end
+    return res, why
 end
 
 local function upstreamBusy()
@@ -720,10 +807,11 @@ end
 local Busy = {on = false, stage = "idle"}
 
 local function applyConfig(panic, notifyFn)
-    local ctx = applyContext()
+    local ctx, why = applyContext()
     if not ctx then
-        setStatus(false, "Join a match and let the weapon models load")
-        if notifyFn then notifyFn("Join a match first", "bad") end
+        why = why or "Join a match and let the weapon models load"
+        setStatus(false, "%s", why)
+        if notifyFn then notifyFn(why, "bad") end
         return false
     end
     if upstreamBusy() then
@@ -876,11 +964,18 @@ local function thumbFor(src)
     if not src or not Cfg.images then return nil end
     if Thumbs.cache[src] then return Thumbs.cache[src] end
     if Thumbs.failed[src] then return nil end
-    if type(getcustomasset) ~= "function" then Thumbs.failed[src] = true return nil end
+    if type(getcustomasset) ~= "function" then
+        Thumbs.failed[src] = true
+        return nil
+    end
     local path = slugPath(src)
     if not (isfile(path) and #(readfile(path) or "") > 64) then
         local body = fetch(src:find("^https?://") and src or (SITE .. src))
-        if type(body) ~= "string" or body:sub(2, 4) ~= "PNG" then
+        -- getcustomasset takes PNG and JPEG. Checking only for PNG blanked
+        -- every JPEG thumbnail the catalog serves.
+        local isPng  = type(body) == "string" and body:sub(2, 4) == "PNG"
+        local isJpeg = type(body) == "string" and body:sub(1, 2) == "\255\216"
+        if not (isPng or isJpeg) then
             Thumbs.failed[src] = true
             return nil
         end
@@ -904,11 +999,6 @@ end
 -- ---------------------------------------------------------------------------
 
 local function currentSkin(weapon) return (S.values.skins or {})[weapon] end
-local function swapCount(weapon)
-    local n = 0
-    for _ in pairs(S.swaps[weapon] or {}) do n = n + 1 end
-    return n
-end
 local function weaponsInSlot(slot)
     local out = {}
     for _, w in ipairs(Cat.weapons) do
@@ -944,7 +1034,10 @@ local function bootUI()
     local body, via
     for _, url in ipairs(UI_URLS) do
         local got = fetch(url)
-        if type(got) == "string" and #got > 50000 then body, via = got, url break end
+        if type(got) == "string" and #got > 50000 then
+            body, via = got, url
+            break
+        end
     end
     if not body then
         warn("[ETHERIUM] Cascade download failed on both paths")
@@ -1234,12 +1327,18 @@ local App, Window
 
 local function resolveTheme()
     local t = cascade.Themes[Cfg.theme]
-    if not t then t = cascade.Themes.Dark Cfg.theme = "Dark" end
+    if not t then
+        t = cascade.Themes.Dark
+        Cfg.theme = "Dark"
+    end
     return t
 end
 local function resolveAccent()
     local a = cascade.Accents[Cfg.accent]
-    if not a then a = cascade.Accents.Blue Cfg.accent = "Blue" end
+    if not a then
+        a = cascade.Accents.Blue
+        Cfg.accent = "Blue"
+    end
     return a
 end
 
@@ -1399,11 +1498,17 @@ local function buildApp()
         local out, seen = {}, {}
         for _, map in pairs(S.swaps) do
             for owned in pairs(map) do
-                if not seen[owned] then seen[owned] = true out[#out + 1] = owned end
+                if not seen[owned] then
+                    seen[owned] = true
+                    out[#out + 1] = owned
+                end
             end
         end
         for _, v in pairs(S.values.skins or {}) do
-            if not seen[v] then seen[v] = true out[#out + 1] = v end
+            if not seen[v] then
+                seen[v] = true
+                out[#out + 1] = v
+            end
         end
         table.sort(out)
         if #out == 0 then out = {"Default"} end
@@ -1413,11 +1518,33 @@ local function buildApp()
     local owned = ownedSkins()
     local targets = swapTargets()
 
+    -- These three used to be read off the Skins tab. S.weapon was assigned once
+    -- per slot page while the window was being built, so it always ended up as
+    -- the last page's first weapon and a swap landed on a gun the user had
+    -- never looked at. This tab now names its own weapon and nothing else
+    -- decides it.
+    local allWeapons = {}
+    for _, w in ipairs(Cat.weapons) do allWeapons[#allWeapons + 1] = w end
+    if #allWeapons == 0 then allWeapons = {"(skin list offline)"} end
+
+    local swapWeapon = allWeapons[1]
+    local ownedName  = owned[1]
+    local targetName = targets[1]
+
     local formSwap = loadTab:PageSection({ Title = "Skin swaps" }):Form()
 
     formSwap:Row():Left():TitleStack({
         Title = "What a swap is",
         Subtitle = "Makes a skin you own render as another. Saved as  Weapon | Owned > Target.",
+    })
+
+    local swapRowWeapon = formSwap:Row({ SearchIndex = "swap weapon" })
+    swapRowWeapon:Left():TitleStack({ Title = "Weapon", Subtitle = "The gun this swap is written for" })
+    swapRowWeapon:Right():PullDownButton({
+        Label = swapWeapon,
+        Options = allWeapons,
+        Value = 1,
+        ValueChanged = function(_, i) swapWeapon = allWeapons[i] or allWeapons[1] end,
     })
 
     local swapRowOwned = formSwap:Row({ SearchIndex = "owned skin" })
@@ -1426,6 +1553,7 @@ local function buildApp()
         Label = owned[1],
         Options = owned,
         Value = 1,
+        ValueChanged = function(_, i) ownedName = owned[i] or owned[1] end,
     })
 
     local swapRowTarget = formSwap:Row({ SearchIndex = "target skin" })
@@ -1434,6 +1562,7 @@ local function buildApp()
         Label = targets[1],
         Options = targets,
         Value = 1,
+        ValueChanged = function(_, i) targetName = targets[i] or targets[1] end,
     })
 
     local formSwapDo = loadTab:PageSection({ Title = "Apply a swap" }):Form()
@@ -1441,15 +1570,22 @@ local function buildApp()
     local addRow = formSwapDo:Row()
     addRow:Left():TitleStack({
         Title = "Add swap",
-        Subtitle = "Appends the line to the config for the selected weapon",
+        Subtitle = "Appends the line to the config for the weapon named above",
     })
     addRow:Right():Button({
         Label = "Add",
         Pushed = function()
-            local w = S.weapon or Cat.weapons[1]
-            if not w then return end
-            local a = owned[ownedPick.Value] or owned[1]
-            local b = targets[targetPick.Value] or targets[1]
+            local w = swapWeapon
+            if not w or not Cat.skins[w] then
+                notify("No weapon", "Pick a weapon for this swap", Symbols.circle, 4)
+                return
+            end
+            local a = ownedName or owned[1]
+            local b = targetName or targets[1]
+            if not a or not b then
+                notify("Incomplete", "Pick both skins first", Symbols.circle, 4)
+                return
+            end
             if not guarded(function() setSwap(w, a, b) end, b) then
                 notify("Conflict", S.status, Symbols.circle, 6)
                 return
@@ -1464,13 +1600,42 @@ local function buildApp()
         Label = "Clear swaps",
         State = "Secondary",
         Pushed = function()
-            local w = S.weapon
+            local w = swapWeapon
             if not w or not S.swaps[w] then
                 notify("Nothing to clear", "No swaps on " .. tostring(w), Symbols.circle, 3)
                 return
             end
-            for ownedName in pairs(S.swaps[w]) do setSwap(w, ownedName, nil) end
+            for name in pairs(S.swaps[w]) do setSwap(w, name, nil) end
             notify("Cleared", w, Symbols.arrowTriangle2Circlepath, 3)
+        end,
+    })
+
+    -- Both lists are snapshots taken while the window was built. Equipping a
+    -- skin on the Skins tab changes what you own, and the swap pickers never
+    -- heard about it until a full reload.
+    local refreshRow = formSwapDo:Row()
+    refreshRow:Left():TitleStack({
+        Title = "Refresh lists",
+        Subtitle = "Rebuild the two pickers from the config as it stands now",
+    })
+    refreshRow:Right():Button({
+        Label = "Refresh",
+        State = "Secondary",
+        Pushed = function()
+            owned = ownedSkins()
+            targets = swapTargets()
+            ownedName = owned[1]
+            targetName = targets[1]
+            pcall(function()
+                ownedPick.Options = owned
+                ownedPick.Value = 1
+                ownedPick.Label = owned[1]
+                targetPick.Options = targets
+                targetPick.Value = 1
+                targetPick.Label = targets[1]
+            end)
+            notify("Refreshed", #owned .. " owned, " .. #targets .. " targets",
+                   Symbols.checkmarkSeal, 3)
         end,
     })
 
@@ -1794,8 +1959,14 @@ local function buildApp()
                 end
                 pcall(function() App:Destroy() end)
                 App, Window, onStatus = nil, nil, nil
-                buildApp()
-                onStatus(true, S.status)
+                -- buildApp sets onStatus and calls it on its last line. If it
+                -- throws, onStatus is still nil and the old unguarded call
+                -- threw a second time on top of the first.
+                local built, err = pcall(buildApp)
+                if not built then
+                    warn("[ETHERIUM] rebuild failed: " .. tostring(err))
+                    print("[ETHERIUM] rebuild failed: " .. tostring(err))
+                end
             end)
         end,
     })
@@ -1819,12 +1990,22 @@ end
 -- start
 -- ---------------------------------------------------------------------------
 
-if typeof(notify) == "function" then
-    pcall(notify, "ETHERIUM loading - join RIVALS first", "ETHERIUM", 5)
-end
+-- There used to be a `typeof(notify) == "function"` probe here, meant to reach
+-- the executor's own toast. By this line `notify` is this file's own local, so
+-- it always matched and was always called with the wrong arguments, before App
+-- existed. It did nothing and read like it did something.
 
 loadCatalog(function(ok)
-    buildApp()
+    -- loadCatalog runs its callback inside task.spawn. An error in buildApp
+    -- there reaches the console and nowhere else, so the window simply never
+    -- appeared and nothing said why.
+    local built, err = pcall(buildApp)
+    if not built then
+        warn("[ETHERIUM] the window failed to build: " .. tostring(err))
+        print("[ETHERIUM] the window failed to build: " .. tostring(err))
+        print("[ETHERIUM] environment: " .. capabilities())
+        return
+    end
     local w, s = catalogTotals()
     if ok then
         notify("Ready", w .. " weapons, " .. s .. " skins. Right Shift toggles the window.",
