@@ -1,5 +1,5 @@
 <#
-    obfuscate.ps1 -- string-literal encryption for the PRISM loader
+    obfuscate.ps1 -- string-literal encryption for the ETHERIUM loaders
 
     What it does:
       * every short string literal of 4+ characters with no backslash is
@@ -14,8 +14,8 @@
         harder to diagnose than a visible function name.
 
     Usage:
-      .\tools\obfuscate.ps1 -In src\PRISM.lua -Out releases\v5.17.1\PRISM.lua
-      .\tools\obfuscate.ps1 -In src\PRISM.lua -Out out.lua -KeepComments
+      .\tools\obfuscate.ps1 -In src\ETHERIUM.lua -Out releases\v4.1.0\ETHERIUM.lua -Wrap
+      .\tools\obfuscate.ps1 -In src\ETHERIUM-EB.lua -Out out.lua -KeepComments
 #>
 
 [CmdletBinding()]

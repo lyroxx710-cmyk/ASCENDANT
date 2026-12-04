@@ -13,37 +13,63 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The module this tag builds. ETHERIUM is the RIVALS module; the repo
+      # also ships EB and recon, which are released by hand and must survive
+      # every run of this workflow untouched.
       - name: obfuscate
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          ./tools/obfuscate.ps1 -In src/PRISM.lua -Out "releases/$tag/PRISM.lua"
+          if (-not (Test-Path "src/ETHERIUM.lua")) { throw "src/ETHERIUM.lua is missing" }
+          New-Item -ItemType Directory -Path "releases/$tag" -Force | Out-Null
+          ./tools/obfuscate.ps1 -In src/ETHERIUM.lua -Out "releases/$tag/ETHERIUM.lua" -Wrap
 
       - name: latest pointer
         shell: pwsh
         run: |
           $tag  = "${{ github.ref_name }}"
-          $file = "releases/$tag/PRISM.lua"
+          $file = "releases/$tag/ETHERIUM.lua"
           if (-not (Test-Path $file)) { throw "build output missing: $file" }
           New-Item -ItemType Directory -Path "releases/latest" -Force | Out-Null
-          Copy-Item $file "releases/latest/PRISM.lua" -Force
+          Copy-Item $file "releases/latest/ETHERIUM.lua" -Force
 
+      # The old step wrote a flat object and wiped ui, eb and recon off the
+      # manifest on every release. This one reads what is there, replaces the
+      # rivals entry alone, and writes the whole structure back.
       - name: manifest
         shell: pwsh
         run: |
           $tag  = "${{ github.ref_name }}"
-          $file = "releases/$tag/PRISM.lua"
+          $file = "releases/$tag/ETHERIUM.lua"
           if (-not (Test-Path $file)) { throw "build output missing: $file" }
-          $bytes = [IO.File]::ReadAllBytes($file)
+
+          $bytes = [IO.File]::ReadAllBytes($file).Length
           $sha   = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
-          $man = [ordered]@{
+
+          $path = "releases/manifest.json"
+          if (Test-Path $path) {
+            $man = Get-Content $path -Raw | ConvertFrom-Json
+          } else {
+            $man = [pscustomobject]@{ ui = "ui/cascade.lua"; modules = [pscustomobject]@{} }
+          }
+          if (-not $man.PSObject.Properties['ui'])      { $man | Add-Member ui "ui/cascade.lua" }
+          if (-not $man.PSObject.Properties['modules']) { $man | Add-Member modules ([pscustomobject]@{}) }
+
+          $entry = [pscustomobject]@{
             version = $tag.TrimStart('v')
             path    = $file
-            bytes   = $bytes.Length
+            bytes   = $bytes
             sha256  = $sha
-          } | ConvertTo-Json
-          [IO.File]::WriteAllText("releases/manifest.json", $man)
-          Get-Content "releases/manifest.json"
+          }
+          if ($man.modules.PSObject.Properties['rivals']) {
+            $man.modules.rivals = $entry
+          } else {
+            $man.modules | Add-Member rivals $entry
+          }
+
+          $json = $man | ConvertTo-Json -Depth 6
+          [IO.File]::WriteAllText($path, $json)
+          Get-Content $path
 
       - name: commit
         run: |
@@ -51,9 +77,9 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           git add releases
           git commit -m "build ${{ github.ref_name }}" || echo "nothing to commit"
-          git push
+          git push origin HEAD:main
 
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            releases/${{ github.ref_name }}/PRISM.lua
+            releases/${{ github.ref_name }}/ETHERIUM.lua
