@@ -1,5 +1,5 @@
 -- ETHERIUM -- RIVALS cosmetics
--- v4.0.3
+-- v4.0.4
 --
 -- Chrome by Cascade (cascadeui/Cascade, MIT), vendored at ui/cascade.lua.
 -- Cascade is a macOS Sequoia interface library: traffic-light window controls,
@@ -11,7 +11,7 @@
 --   Engine | Owned > Target   and   Weapon = Skin
 -- Changing that format breaks the thing that actually applies the skins.
 
-local VERSION  = "4.0.3"
+local VERSION  = "4.0.4"
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
 local SETTINGS = "etherium_settings.txt"
@@ -626,7 +626,9 @@ end
 -- engine
 -- ---------------------------------------------------------------------------
 
-local b32 = rawget(_G, "bit32")
+-- Same trap: _G is the shared table, not the environment. bit32 is a plain
+-- global, so read it as one or the engine CRC silently reports unavailable.
+local b32 = bit32
 
 local function crc32(s)
     if not b32 then return nil end

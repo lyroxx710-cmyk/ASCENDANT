@@ -1,8 +1,17 @@
 {
-    "name":  "ETHERIUM",
-    "version":  "4.0.3",
-    "path":  "releases/v4.0.3/ETHERIUM.lua",
-    "bytes":  356840,
-    "sha256":  "91c404d071666783d916c4d7671d2f7923e35c8ed272b5f3fba0a014aff06458",
-    "ui":  "ui/cascade.lua"
+    "ui":  "ui/cascade.lua",
+    "modules":  {
+                    "rivals":  {
+                                   "version":  "4.0.4",
+                                   "path":  "releases/v4.0.4/ETHERIUM.lua",
+                                   "bytes":  356714,
+                                   "sha256":  "bde124ed34808887ca6294c8fadea80dc58f1dd30fa65a9e2d09cfa6b8e35fd4"
+                               },
+                    "eb":  {
+                               "version":  "1.0.0",
+                               "path":  "releases/EB/v1.0.0/ETHERIUM-EB.lua",
+                               "bytes":  214528,
+                               "sha256":  "1b8cebb564c1699482e3cb711d2b818a1a1e1f4297737a8ab290302d6414bc1b"
+                           }
+                }
 }
