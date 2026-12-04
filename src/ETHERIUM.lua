@@ -1,5 +1,5 @@
 -- ETHERIUM -- RIVALS cosmetics
--- v4.0.2
+-- v4.0.3
 --
 -- Chrome by Cascade (cascadeui/Cascade, MIT), vendored at ui/cascade.lua.
 -- Cascade is a macOS Sequoia interface library: traffic-light window controls,
@@ -11,7 +11,7 @@
 --   Engine | Owned > Target   and   Weapon = Skin
 -- Changing that format breaks the thing that actually applies the skins.
 
-local VERSION  = "4.0.2"
+local VERSION  = "4.0.3"
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
 local SETTINGS = "etherium_settings.txt"
@@ -102,13 +102,94 @@ local function missingIn(name)
 end
 
 local shimLines, shimNames = {}, {}
+
+local function addShim(name, src)
+    shimLines[#shimLines + 1] = src
+    shimNames[#shimNames + 1] = name
+end
+
 for _, name in ipairs(SHIM_ORDER) do
-    if missingIn(name) then
-        shimLines[#shimLines + 1] = SHIM_SRC[name]
-        shimNames[#shimNames + 1] = name
+    if missingIn(name) then addShim(name, SHIM_SRC[name]) end
+end
+
+-- Some sandboxes ship Enum as a hollow shell: Enum itself is non-nil, but a
+-- category is missing, or the category exists with no members. Cascade builds
+-- a TweenInfo from Enum.EasingStyle.Exponential before it renders anything, so
+-- a single gap there stops the whole window. The proxy hands back the real
+-- member when it exists and a name stub when it does not.
+local enumBroken = false
+do
+    if Enum == nil then
+        enumBroken = true
+    else
+        local ok, style = pcall(function() return Enum.EasingStyle end)
+        if not ok or style == nil then
+            enumBroken = true
+        else
+            local ok2, exp = pcall(function() return Enum.EasingStyle.Exponential end)
+            if not ok2 or exp == nil then enumBroken = true end
+        end
     end
 end
+
+if enumBroken then
+    addShim("Enum",
+        "local Enum = (function(real) "
+        .. "local function member(c) return setmetatable({}, {__index = function(_, k) "
+        .. "local v = nil "
+        .. "if c then local ok, got = pcall(function() return c[k] end) if ok then v = got end end "
+        .. "if v ~= nil then return v end "
+        .. "return {Name = tostring(k), Value = 0} end}) end "
+        .. "return setmetatable({}, {__index = function(_, cat) "
+        .. "local c = nil "
+        .. "if real then local ok, got = pcall(function() return real[cat] end) if ok then c = got end end "
+        .. "return member(c) end}) end)(Enum)")
+end
+
 local SHIM_PRELUDE = #shimLines > 0 and (table.concat(shimLines, "\n") .. "\n") or ""
+
+-- This chunk reads Enum too, so the same hollow-Enum problem would land on my
+-- own skin grid. Shadow the global with a cached proxy: real members pass
+-- through untouched, absent ones come back as name stubs. On a real client
+-- nothing is ever missing, so behaviour is identical.
+local Enum = (function(real)
+    local categories, members = {}, {}
+    return setmetatable({}, {
+        __index = function(_, cat)
+            local cached = categories[cat]
+            if cached then return cached end
+
+            local source = nil
+            if real then
+                local ok, got = pcall(function() return real[cat] end)
+                if ok then source = got end
+            end
+
+            local memberCache = {}
+            members[cat] = memberCache
+
+            local proxy = setmetatable({}, {
+                __index = function(_, key)
+                    local hit = memberCache[key]
+                    if hit ~= nil then return hit end
+
+                    local value = nil
+                    if source then
+                        local ok, got = pcall(function() return source[key] end)
+                        if ok then value = got end
+                    end
+                    if value == nil then value = {Name = tostring(key), Value = 0} end
+
+                    memberCache[key] = value
+                    return value
+                end,
+            })
+
+            categories[cat] = proxy
+            return proxy
+        end,
+    })
+end)(Enum)
 
 local function capabilities()
     local function mark(label, v) return label .. (v ~= nil and "=yes" or "=no") end
