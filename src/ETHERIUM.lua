@@ -11,7 +11,7 @@
 --   Engine | Owned > Target   and   Weapon = Skin
 -- Changing that format breaks the thing that actually applies the skins.
 
-local VERSION  = "4.1.0"
+local VERSION  = "4.1.1"
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
 local SETTINGS = "etherium_settings.txt"
@@ -954,7 +954,13 @@ end
 -- thumbnails
 -- ---------------------------------------------------------------------------
 
-local Thumbs = {cache = {}, failed = {}}
+-- failed is for a picture that will never work: no src, not an image, no
+-- getcustomasset at all. tries counts the other kind, where the executor
+-- answers "Failed to publish asset file" for one file and succeeds for the
+-- next with the same bytes on disk. Marking that permanent, which is what the
+-- old code did, blanked those skins for the rest of the session.
+local Thumbs = {cache = {}, failed = {}, tries = {}}
+local THUMB_TRIES = 4
 
 local function slugPath(src)
     return IMGDIR .. "/" .. tostring(src):gsub("[^%w%-_%.]", "_")
@@ -987,7 +993,9 @@ local function thumbFor(src)
     end
     local ok, id = pcall(getcustomasset, path)
     if not ok or type(id) ~= "string" then
-        Thumbs.failed[src] = true
+        local n = (Thumbs.tries[src] or 0) + 1
+        Thumbs.tries[src] = n
+        if n >= THUMB_TRIES then Thumbs.failed[src] = true end
         return nil
     end
     Thumbs.cache[src] = id
@@ -1180,7 +1188,15 @@ cascade.RegisterComponent("SkinGrid", function(self, properties)
         },
     })
 
+    -- create() hands back a Cascade wrapper, not the Instance. Passing the
+    -- wrapper as Parent makes Create assign through it and Roblox answers
+    -- "The Parent property of SkinGrid is locked" - the card is dropped and
+    -- nothing says so, because the error dies inside Cascade's own xpcall.
+    -- Children get parented to the Instance.
+    local scrollInst = scroll.__instance
+
     local cards = {}
+    local renderId = 0
 
     local function clear()
         for _, c in ipairs(cards) do
@@ -1194,8 +1210,45 @@ cascade.RegisterComponent("SkinGrid", function(self, properties)
         Cards = cards,
     }
 
-    function api.Render(items, selected, onPick)
+    -- A single centred line where the grid would be. Used while the catalog is
+    -- still downloading and when a weapon has nothing listed, because an empty
+    -- bordered box tells the reader nothing at all.
+    function api.Message(text)
+        renderId = renderId + 1
         clear()
+        local label = create("TextLabel")({
+            Name = "GridMessage",
+            BackgroundTransparency = 1,
+            Size = UDim2.fromOffset(cardW * 3 + gap * 2, 40),
+            Text = tostring(text),
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = scrollInst,
+            __dynamicKeys = {
+                TextColor3 = T.Secondary[1],
+                TextTransparency = T.Secondary[2],
+            },
+        })
+        cards[#cards + 1] = label
+        api.Cards = cards
+    end
+
+    function api.Render(items, selected, onPick)
+        renderId = renderId + 1
+        local myRender = renderId
+        clear()
+
+        if not items or #items == 0 then
+            api.Message("Nothing to show here yet")
+            return
+        end
+
+        -- Every picture this grid wants, collected while the cards are built
+        -- and fetched afterwards on their own thread. thumbFor downloads over
+        -- HTTP; calling it inline meant one blocking download per card, forty
+        -- of them in a row on the thread that was drawing the window, which is
+        -- what wedged the client when a tab was opened.
+        local pending = {}
         local view = tone(theme.View, Color3.fromRGB(31, 31, 33))
         local viewA = alpha(theme.View, 0)
         local border = tone(theme.ViewBorder, Color3.fromRGB(255, 255, 255))
@@ -1216,6 +1269,10 @@ cascade.RegisterComponent("SkinGrid", function(self, properties)
                 Size = UDim2.fromOffset(cardW, cardH),
                 Text = "",
                 Selectable = false,
+                -- Without this the card is built and immediately orphaned.
+                -- Every skin grid in every release so far has been empty for
+                -- exactly this reason.
+                Parent = scrollInst,
 
                 create("UICorner")({ CornerRadius = UDim.new(0, 10) }),
 
@@ -1244,7 +1301,7 @@ cascade.RegisterComponent("SkinGrid", function(self, properties)
                         ScaleType = Enum.ScaleType.Fit,
                         Size = UDim2.new(1, -8, 1, -8),
                         Position = UDim2.fromOffset(4, 4),
-                        Image = it.special and "" or (thumbFor(it.src) or ""),
+                        Image = "",
 
                         create("TextLabel")({
                             Name = "Glyph",
@@ -1292,6 +1349,12 @@ cascade.RegisterComponent("SkinGrid", function(self, properties)
                 }),
             })
 
+            if not it.special and it.src then
+                local well = body.__instance:FindFirstChild("Well")
+                local art  = well and well:FindFirstChild("Art")
+                if art then pending[#pending + 1] = {art = art, src = it.src} end
+            end
+
             local edge = body.__instance:FindFirstChild("Edge")
 
             body.MouseEnter:Connect(function()
@@ -1314,6 +1377,48 @@ cascade.RegisterComponent("SkinGrid", function(self, properties)
         end
 
         api.Cards = cards
+
+        -- The letter placeholder is already on screen; pictures land on top of
+        -- it as they arrive. A newer Render bumps renderId and this loop stops,
+        -- so switching weapons does not leave an old download writing into a
+        -- card that has been destroyed.
+        if #pending > 0 and Cfg.images then
+            task.spawn(function()
+                -- Two passes with a pause in between. getcustomasset refuses
+                -- some files when it is called in a tight loop and takes the
+                -- same bytes happily a moment later, so the leftovers get a
+                -- second run rather than staying blank.
+                local leftover = {}
+                for _, job in ipairs(pending) do
+                    if renderId ~= myRender then return end
+                    local id = thumbFor(job.src)
+                    if renderId ~= myRender then return end
+                    if id and job.art and job.art.Parent then
+                        pcall(function() job.art.Image = id end)
+                    elseif not id then
+                        leftover[#leftover + 1] = job
+                    end
+                    task.wait(0.05)
+                end
+
+                while #leftover > 0 do
+                    task.wait(1)
+                    if renderId ~= myRender then return end
+                    local again = {}
+                    for _, job in ipairs(leftover) do
+                        if renderId ~= myRender then return end
+                        local id = thumbFor(job.src)
+                        if id and job.art and job.art.Parent then
+                            pcall(function() job.art.Image = id end)
+                        elseif not id and not Thumbs.failed[job.src] then
+                            again[#again + 1] = job
+                        end
+                        task.wait(0.08)
+                    end
+                    leftover = again
+                end
+            end)
+        end
     end
 
     return api
@@ -1388,7 +1493,20 @@ local function addSlotPage(tab, slot)
 
     local function showSkin(weapon)
         if not grid then return end
-        grid.Render(skinItems(weapon), currentSkin(weapon), function(it)
+        if not Cat.loaded then
+            grid.Message("Loading the skin list...")
+            return
+        end
+        if not weapon then
+            grid.Message("No weapon selected")
+            return
+        end
+        local items = skinItems(weapon)
+        if #items <= 1 then
+            grid.Message("No skins listed for " .. tostring(weapon))
+            return
+        end
+        grid.Render(items, currentSkin(weapon), function(it)
             local ok = guarded(function()
                 if it.special then
                     setMapping("skins", weapon, nil)
@@ -1425,7 +1543,7 @@ local function addSlotPage(tab, slot)
 
     local formGrid = tab:PageSection({ Title = "Skins" }):Form()
     grid = formGrid:SkinGrid({ Height = 358 })
-    if current then showSkin(current) end
+    showSkin(current)
 
     local formActions = tab:PageSection({ Title = "Actions" }):Form()
 
@@ -1440,7 +1558,7 @@ local function addSlotPage(tab, slot)
         Pushed = function()
             if not current then return end
             guarded(function() setMapping("skins", current, nil) end, current)
-            notify(current, "back to the game default", Symbols.arrowTriangle2Circlepath, 3)
+            notify(current, "back to the game default", Symbols.arrowClockwise, 3)
             showSkin(current)
         end,
     })
@@ -1468,12 +1586,23 @@ local function buildApp()
 
     local lib = Window:Section({ Title = "Library" })
 
+    -- Symbols.circle on every sub-tab read as an unfinished placeholder, which
+    -- is what it was. Each slot gets its own glyph.
+    local SLOT_ICON = {
+        Primary   = Symbols.scope,
+        Secondary = Symbols.bolt,
+        Melee     = Symbols.shield,
+        Utility   = Symbols.bag,
+        Other     = Symbols.ellipsis,
+    }
+
     local skinsTab = lib:Tab({ Title = "Skins", Icon = Symbols.tshirt, Selected = true })
     for _, slot in ipairs(SLOT_ORDER) do
         if slot == "Primary" then
+            -- Primary lives on the parent page: opening Skins lands on it.
             addSlotPage(skinsTab, slot)
-        elseif #weaponsInSlot(slot) > 0 then
-            local sub = skinsTab:Tab({ Title = slot, Icon = Symbols.circle })
+        elseif not Cat.loaded or #weaponsInSlot(slot) > 0 then
+            local sub = skinsTab:Tab({ Title = slot, Icon = SLOT_ICON[slot] or Symbols.circle })
             addSlotPage(sub, slot)
         end
     end
@@ -1606,7 +1735,7 @@ local function buildApp()
                 return
             end
             for name in pairs(S.swaps[w]) do setSwap(w, name, nil) end
-            notify("Cleared", w, Symbols.arrowTriangle2Circlepath, 3)
+            notify("Cleared", w, Symbols.arrowClockwise, 3)
         end,
     })
 
@@ -1839,7 +1968,7 @@ local function buildApp()
             pcall(writefile, FILE, body)
             loadConfig()
             onStatus(true, S.status)
-            notify("Restored", "Previous config is back", Symbols.arrowTriangle2Circlepath, 3)
+            notify("Restored", "Previous config is back", Symbols.arrowClockwise, 3)
         end,
     })
 
@@ -1995,17 +2124,30 @@ end
 -- it always matched and was always called with the wrong arguments, before App
 -- existed. It did nothing and read like it did something.
 
-loadCatalog(function(ok)
-    -- loadCatalog runs its callback inside task.spawn. An error in buildApp
-    -- there reaches the console and nowhere else, so the window simply never
-    -- appeared and nothing said why.
+-- The window used to wait for the skin list before it existed at all, so the
+-- first thing the user saw was nothing, for as long as the download took. It
+-- opens first now, with "Loading the skin list..." where the grid goes, and is
+-- rebuilt once the catalog lands and the weapon lists have something in them.
+local function openWindow(why)
     local built, err = pcall(buildApp)
     if not built then
-        warn("[ETHERIUM] the window failed to build: " .. tostring(err))
-        print("[ETHERIUM] the window failed to build: " .. tostring(err))
+        warn("[ETHERIUM] the window failed to build (" .. why .. "): " .. tostring(err))
+        print("[ETHERIUM] the window failed to build (" .. why .. "): " .. tostring(err))
         print("[ETHERIUM] environment: " .. capabilities())
-        return
+        return false
     end
+    return true
+end
+
+if not openWindow("first open") then return end
+
+notify("Loading", "Downloading the skin list", Symbols.arrowClockwise, 3)
+
+loadCatalog(function(ok)
+    pcall(function() if App then App:Destroy() end end)
+    App, Window, onStatus = nil, nil, nil
+    if not openWindow("after the catalog") then return end
+
     local w, s = catalogTotals()
     if ok then
         notify("Ready", w .. " weapons, " .. s .. " skins. Right Shift toggles the window.",
