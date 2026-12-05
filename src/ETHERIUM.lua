@@ -32,7 +32,7 @@
 --   Weapon | Owned > Target      render one owned skin as another
 --   [Section]                    one section per extra
 
-local VERSION  = "5.0.1"
+local VERSION  = "5.1.0"
 
 local FILE     = "rivals_config.lua"
 local BACKUP   = "rivals_config.backup.lua"
@@ -55,11 +55,17 @@ local ENGINE_FILES = {
     "workspace/RivalsSkinSwapper.lua",
     "scripts/RivalsSkinSwapper.lua",
 }
+-- Two back ends. The memory one is the original, and needs memory_read plus
+-- Instance.Address; the instance one needs neither and is the default
+-- everywhere else. Picked at apply time by what the executor actually has.
 local ENGINE_URLS = {
     REPO .. "engine/main.lua",
     "https://raw.githubusercontent.com/Martinikaws/RivalsSkinChangerFULLMATCHA/refs/heads/main/main.lua",
 }
 local ENGINE_CRC = "6432b2f1"
+
+local INSTANCE_ENGINE_URLS = { REPO .. "engine/instance.lua" }
+local INSTANCE_ENGINE_FILES = { "RivalsSkinInstance.lua", "workspace/RivalsSkinInstance.lua" }
 
 -- ---------------------------------------------------------------------------
 -- services
@@ -847,16 +853,21 @@ end
 -- returns immediately and sets nothing. The old code then sat waiting 150
 -- seconds for a state table that was never coming and blamed the timeout. This
 -- is checked before anything is downloaded, and names the missing piece.
+-- Which back end this executor can drive. The memory one wants memory_read
+-- and Instance.Address; the instance one wants nothing beyond ordinary Roblox,
+-- so there is always an answer now.
+local function engineBackEnd()
+    local hasMemory = type(rawget(env, "memory_read")) == "function"
+    local okAddress, address = pcall(function() return game.Address end)
+    if hasMemory and okAddress and address ~= nil then
+        return "memory", "memory_read and Instance.Address are both here"
+    end
+    return "instance", hasMemory and "Instance.Address is missing, using the instance back end"
+        or "no memory access, using the instance back end"
+end
+
 local function engineCanRun()
-    if type(rawget(env, "memory_read")) ~= "function" then
-        return false, "the engine swaps models by writing process memory and needs memory_read, "
-            .. "which this executor does not have"
-    end
-    local ok, address = pcall(function() return game.Address end)
-    if not ok or address == nil then
-        return false, "the engine needs Instance.Address, which this executor does not expose"
-    end
-    return true, "ok"
+    return true, (select(2, engineBackEnd()))
 end
 
 local function localEngine()
@@ -868,6 +879,23 @@ local function localEngine()
 end
 
 local function engineSource()
+    local backEnd = engineBackEnd()
+
+    if backEnd == "instance" then
+        for _, path in ipairs(INSTANCE_ENGINE_FILES) do
+            local body = fileRead(path)
+            if body and #body > 1000 then return body, "local " .. path end
+        end
+        if Cfg.strictEngine then
+            return nil, "no local instance engine file and strict engine is on"
+        end
+        for _, url in ipairs(INSTANCE_ENGINE_URLS) do
+            local body = fetch(url)
+            if body and #body > 1000 then return body, "instance back end" end
+        end
+        return nil, "the instance engine did not download"
+    end
+
     local body, path = localEngine()
     if body then return body, "local " .. path end
     if Cfg.strictEngine then
@@ -881,6 +909,8 @@ local function engineSource()
     if not body then
         return nil, "the engine did not download - tried " .. #ENGINE_URLS .. " addresses"
     end
+    -- The CRC pin guards the memory engine only; the instance one is this
+    -- repo's own file and moves with the window.
     local got = string.format("%08x", crc32(body))
     if ENGINE_CRC ~= "" and got ~= ENGINE_CRC then
         return nil, "engine CRC mismatch: expected " .. ENGINE_CRC .. ", got " .. got
@@ -915,9 +945,14 @@ local function applyContext()
         if not folder or #folder:GetChildren() == 0 then
             return nil, "Join a match and let the weapon models load"
         end
+        -- The memory back end keys a run on wf.Address. The instance one has
+        -- no address, so the folder's debug id stands in: stable for the life
+        -- of the folder, new when the server is, which is all the key is for.
         local address = folder.Address
         if address == nil then
-            return nil, "This executor does not expose Instance.Address, which the engine needs"
+            local okId, debugId = pcall(function() return folder:GetDebugId(16) end)
+            address = (okId and type(debugId) == "string" and debugId ~= "") and ("dbg:" .. debugId)
+                or ("ref:" .. tostring(folder))
         end
         return { key = job .. ":" .. tostring(address), wf = address }, nil
     end)
