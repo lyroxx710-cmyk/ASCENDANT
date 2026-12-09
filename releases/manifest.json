@@ -6,8 +6,8 @@
         "meridian": {
             "version": "3.0.0",
             "path": "releases/meridian/v3.0.0/meridian.lua",
-            "bytes": 16008,
-            "sha256": "a0594404db9a42deaa3e419658e316087a392d83b230b982225b2134ec1f9da4",
+            "bytes": 16036,
+            "sha256": "7edf6d2c5c26724e164c3106c318b4e776a34c87dccf5f7c045580af3c1ddf0e",
             "key_system": true
         },
         "meridian_source": {

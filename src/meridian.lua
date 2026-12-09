@@ -1227,8 +1227,15 @@ local function stop()
     pcall(dropAll)
     pcall(restoreHitboxes)
     if FovRing then pcall(function() FovRing:Remove() end) FovRing = nil end
-    pcall(function() if Window and Window.Destroy then Window:Destroy() end end)
+    -- RayfieldLibrary:Destroy() is the only teardown that removes the ScreenGui
+    -- and disconnects the hide hotkey. The window table returned by CreateWindow
+    -- has no Destroy of its own, so checking Window.Destroy quietly did nothing
+    -- and a re-execute left the old interface sitting on screen.
+    if Rayfield and type(Rayfield.Destroy) == "function" then
+        pcall(Rayfield.Destroy, Rayfield)
+    end
     Window = nil
+    UI = {}
     log("unloaded")
 end
 
