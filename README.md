@@ -32,6 +32,18 @@ The block receives `currentKey`, which is whatever the loader was called with.
 A key already passed there, or a key saved in `meridian_key.txt`, returns
 immediately and the panel never appears.
 
+### Why there are two key files
+
+`flow_init` runs before the check, so it cannot know whether the key it just
+collected is valid. Writing it straight to `meridian_key.txt` would make a bad
+key stick: the next run would auto-return it and the panel would never appear
+again, leaving no way to fix it.
+
+So the panel writes `meridian_key.pending.txt`. Only the code below the
+`flow_init` block promotes pending to trusted, and that code runs solely after
+FlowAuth accepts the key. A refused run leaves the pending file alone and the
+panel comes back next time.
+
 ### The block is public
 
 FlowAuth serves `flow_init` as readable code, before any check. Anyone can read

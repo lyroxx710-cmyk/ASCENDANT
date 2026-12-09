@@ -44,6 +44,7 @@ flow_init(function(currentKey)
     -- not drawn. FlowAuth's own helper is tried first, then this.
     local GET_KEY_URL = ""
     local KEY_FILE    = "meridian_key.txt"
+    local PENDING     = "meridian_key.pending.txt"
 
     local function saved()
         if type(isfile) ~= "function" or type(readfile) ~= "function" then return nil end
@@ -315,7 +316,11 @@ flow_init(function(currentKey)
         box.TextEditable = false
         status.Text = "Enviando pra FlowAuth..."
         status.TextColor3 = Color3.fromRGB(122, 128, 145)
-        if type(writefile) == "function" then pcall(writefile, KEY_FILE, key) end
+        -- Pending, not trusted. This key has not been checked yet; if FlowAuth
+        -- refuses it the run is cancelled and the file below never promotes it.
+        -- Writing straight to KEY_FILE here would make a bad key stick, and the
+        -- next run would auto-return it with no way to reach the panel again.
+        if type(writefile) == "function" then pcall(writefile, PENDING, key) end
         task.wait(0.18)
         answer = key
     end
@@ -329,6 +334,30 @@ flow_init(function(currentKey)
     pcall(function() gui:Destroy() end)
     return answer
 end)
+
+-- ---------------------------------------------------------------------------
+-- KEY PROMOTION
+-- ---------------------------------------------------------------------------
+-- Reached only when FlowAuth accepted the key: everything above the flow_init
+-- block is cut out and runs before the check, everything below runs after it.
+-- So a pending key surviving to here is a key that worked. Promote it.
+
+local TRUSTED_KEY = "meridian_key.txt"
+local PENDING_KEY = "meridian_key.pending.txt"
+
+local function promoteKey()
+    if type(isfile) ~= "function" or type(readfile) ~= "function" then return end
+    local ok, present = pcall(isfile, PENDING_KEY)
+    if not ok or not present then return end
+    local ok2, body = pcall(readfile, PENDING_KEY)
+    if not ok2 or type(body) ~= "string" then return end
+    local key = body:gsub("%s+", "")
+    if #key < 4 or #key > 512 then return end
+    if type(writefile) == "function" then pcall(writefile, TRUSTED_KEY, key) end
+    if type(delfile) == "function" then pcall(delfile, PENDING_KEY) end
+end
+
+pcall(promoteKey)
 
 -- ---------------------------------------------------------------------------
 -- NAME
