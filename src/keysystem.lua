@@ -278,11 +278,29 @@ function KeySystem.Functions.LoadGameScript(Key)
         if type(Loader) ~= "function" then
             error(CompileError or "Invalid FlowAuth loader response.", 0)
         end
+
+        -- The loader takes the key as its only vararg and hands it to
+        -- FlowAuthRuntime, which refuses anything that is not a string. Passing
+        -- a nil placeholder makes the call report "argument #1 expects a
+        -- string, but table was passed" from inside the runtime, so the
+        -- no-key case gets called with no argument at all and lets FlowAuth
+        -- run its own fallback.
         Stage = "Execute"
-        script_key = Credential
-        Environment.script_key = Credential
-        _G.script_key = Credential
-        return Loader(Credential)
+        if type(Credential) == "string" and Credential ~= "" then
+            script_key = Credential
+            Environment.script_key = Credential
+            _G.script_key = Credential
+            print("[MERIDIAN] credential: string (" .. #Credential .. " chars)")
+            return Loader(Credential)
+        end
+
+        -- Leave script_key alone rather than writing nil over it: FlowAuth
+        -- scans the caller's environment for it when no argument is given.
+        if type(script_key) ~= "string" then script_key = nil end
+        if type(Environment.script_key) ~= "string" then Environment.script_key = nil end
+        if type(_G.script_key) ~= "string" then _G.script_key = nil end
+        print("[MERIDIAN] credential: none, letting FlowAuth prompt")
+        return Loader()
     end)
 
     if Credential ~= nil then
