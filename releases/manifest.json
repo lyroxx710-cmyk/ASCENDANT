@@ -1,19 +1,19 @@
 {
-    "ui": "ui/rayfield.lua",
-    "keys": "keys.txt",
+    "ui": "ui/windui.lua",
     "source": "src/meridian.lua",
+    "note": "no key system in the script. FlowAuth gates delivery instead.",
     "modules": {
         "meridian": {
-            "version": "3.0.2",
-            "path": "releases/meridian/v3.0.2/meridian.lua",
-            "bytes": 15996,
-            "sha256": "a1173dd942e8d0ed3a990f50670b61e55458b405919e3be08259464d1f57e7e6",
-            "key_system": true
+            "version": "3.1.0",
+            "path": "releases/meridian/v3.1.0/meridian.lua",
+            "bytes": 16385,
+            "sha256": "b172e2b76e060de613ba5ba5a68bc8f2c9819324fd159804e340ab09aa61595c",
+            "key_system": false
         },
         "meridian_source": {
-            "version": "3.0.2",
+            "version": "3.1.0",
             "path": "src/meridian.lua",
-            "note": "unobfuscated, for FlowAuth or WeAreDevs"
+            "note": "unobfuscated. this is the file that goes into FlowAuth"
         },
         "legacy": {
             "note": "previous name, still served, no key gate",

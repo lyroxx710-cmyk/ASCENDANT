@@ -1,33 +1,41 @@
 # MERIDIAN
 
-A cheat menu for any Roblox place. One file, no game pin, no config.
+A glass cheat menu for any Roblox place. One file, no game pin, no config.
 
-Chrome by [Rayfield](https://sirius.menu/rayfield), vendored at `ui/rayfield.lua`.
-Rayfield ships a key gate — a window that opens before the menu, a text field,
-five attempts, and the accepted key saved to disk — which is why this build uses
-it over WindUI.
+Chrome by [WindUI](https://github.com/Footagesus/WindUI), vendored at
+`ui/windui.lua`. WindUI draws with frames and transparency only — no BlurEffect
+in Lighting, no model in the Workspace — so hiding the window leaves nothing
+behind.
+
+**There is no key system in the script.** Authentication is
+[FlowAuth](https://flowauth.net)'s job: the loader checks the key on their
+server and only then sends this file to the executor. A gate inside the script
+would be a second prompt for the same key.
 
 ## Load
 
+While the source is served straight from this repo:
+
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/meridian/v3.0.2/meridian.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/meridian/v3.1.0/meridian.lua"))()
 ```
 
-A key window opens first. Paste a key from `keys.txt` and the menu follows. The
-key is saved, so it only asks once per executor.
+Once FlowAuth is set up, that URL is replaced by their loader and this one stops
+being handed out.
 
-## Keys
+## FlowAuth
 
-`keys.txt` holds one key per line. Lines starting with `#` are ignored.
+1. `flowauth.net` → create a project.
+2. Upload `src/meridian.lua` — the raw source, not the packed build. FlowAuth
+   applies its own protection.
+3. Generate keys in the dashboard. Set expiry, HWID lock, gateway.
+4. Copy the loader and hand that out instead of the URL above.
 
-- **Add a key** — append a line, commit. It works on the next run.
-- **Revoke a key** — delete the line, commit. The saved copy on a user's disk is
-  checked against the live list, so a deleted key stops working.
-- **Fallback** — `MERIDIAN-DEV` is baked into the script and always accepted.
-  Remove `FALLBACK_KEY` from `src/meridian.lua` before selling anything.
+The loader takes the key as an argument:
 
-The list is fetched from the repo at startup. If the fetch fails the fallback
-still works, so a GitHub outage does not lock everyone out.
+```lua
+loadstring(game:HttpGet("https://flowauth.net/v1/loaders/HASH.lua"))("KEY_DO_USUARIO")
+```
 
 ## What it does
 
@@ -49,12 +57,8 @@ material, transparency and collision on demand.
 - Hitbox resize is client-side geometry. Your raycasts hit the bigger part; the
   server accepts it only if it trusts your hit report. Places that re-validate
   will ignore it.
-- The key gate is a client-side check against a list downloaded at startup.
-  Someone who unpacks the build can read the list. It stops casual sharing, not
-  a determined reader. For that, put the source behind FlowAuth, which never
-  ships the script until the server says yes.
-- Rayfield reports usage to sirius-software-ltd unless `RAYFIELD_ANALYTICS` is
-  false. This script sets it false before the library loads, so nothing is sent.
+- The script fetches `ui/windui.lua` from this repo at startup. If that URL is
+  gone the window never appears. FlowAuth does not mirror it.
 
 ## Renaming
 
@@ -64,15 +68,15 @@ The name lives in one place. `src/meridian.lua`, near the top:
 local BRAND = "MERIDIAN"
 ```
 
-Change that string and the window title, the loading screen, the key window and
-every console line follow.
+Change that string and the window title, the loading text, the settings folder
+and every console line follow.
 
 ## Layout
 
 ```
-src/meridian.lua                           source
-ui/rayfield.lua                            vendored Rayfield (190 KB)
-keys.txt                                   accepted keys, one per line
+src/meridian.lua                           source, goes into FlowAuth
+src/universal.lua                          previous name, kept for history
+ui/windui.lua                              vendored WindUI (274 KB)
 tools/pack.ps1                             build: strings encrypted, deflated, XORed, base64
 tools/obfuscate.ps1                        stage 1 of pack.ps1, usable on its own
 releases/meridian/v<x.y.z>/meridian.lua    generated, never edit by hand
@@ -83,7 +87,7 @@ releases/manifest.json                     version, size, sha256
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\pack.ps1 `
-    -In src\meridian.lua -Out releases\meridian\v3.0.2\meridian.lua
+    -In src\meridian.lua -Out releases\meridian\v3.1.0\meridian.lua
 ```
 
 Four stages: string literals XOR-encrypted with a per-build key and comments
@@ -91,4 +95,4 @@ stripped, then raw deflate, then XOR with a second per-build key, then base64
 inside a loader that carries a full Lua inflate. 40 KB of source ships at 16 KB.
 
 The loader decrypts itself, so packing is about size and casual reading, not
-secrecy. Obfuscation that actually resists a reader is FlowAuth's job.
+secrecy. FlowAuth is what actually keeps the source off a reader's disk.

@@ -1,14 +1,18 @@
--- MERIDIAN -- a glass-adjacent cheat menu for any Roblox place
--- v3.0.2
+-- MERIDIAN -- a glass cheat menu for any Roblox place
+-- v3.0.0
 --
--- Chrome by Rayfield (Sirius Software). Rayfield ships a key system with the
--- window, the get-key button, attempt limiting and a saved key on disk, which
--- is the whole reason this build exists: the WindUI version had no gate.
+-- No key system in here. Authentication is FlowAuth's job: the loader checks the
+-- key on their server and only then hands this file over, so a gate inside the
+-- script would be a second prompt for the same thing.
 --
--- Key handling. Rayfield's GrabKeyFromSite calls game:HttpGet on each entry
--- with no pcall, so a dead URL kills the script before the window exists. This
--- fetches the key itself, tolerantly, and hands Rayfield a plain list: the
--- remote key when it arrives, the fallback key always.
+-- One script, any place. No game pin, no config file, no engine.
+-- Targets a real Roblox client: every datatype is expected to exist.
+--
+-- Chrome by WindUI (Footagesus/WindUI). WindUI draws with frames and
+-- transparency only -- it puts no BlurEffect in Lighting and no model in the
+-- Workspace, so hiding the window leaves nothing behind. That was the bug in
+-- the Cascade build: its acrylic was a real part in the world and it stayed
+-- visible after the GUI was disabled.
 --
 -- What is honest about this module:
 --   ESP, skeleton, chams and the FOV ring are client-side. They always work.
@@ -19,23 +23,20 @@
 -- ---------------------------------------------------------------------------
 -- NAME
 -- ---------------------------------------------------------------------------
--- One string. Window title, loading screen, key window and console follow.
+-- Change this one string and the window title, the floating pill, the settings
+-- folder and every console line follow. Nothing else in the file hardcodes it.
 
 local BRAND    = "MERIDIAN"
-local VERSION  = "3.0.2"
+
+local VERSION  = "3.0.0"
 local SETTINGS = "meridian_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
 
 local UI_URLS = {
-    REPO .. "ui/rayfield.lua",
-    "https://sirius.menu/rayfield",
+    REPO .. "ui/windui.lua",
+    "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
 }
-
--- The key file holds one key. Edit it in the repo and everyone on the old key
--- loses access on their next run -- that is what rotation means.
-local KEY_URL     = REPO .. "keys.txt"
-local FALLBACK_KEY = "MERIDIAN-DEV"
 
 -- ---------------------------------------------------------------------------
 -- services
@@ -49,10 +50,6 @@ local Workspace  = game:GetService("Workspace")
 local LocalPlayer = Players.LocalPlayer
 local Camera      = Workspace.CurrentCamera
 
--- Re-execute guard. The handle carries stop() and nothing else: exposing the
--- feature tables here would hand anyone at the executor a live index of every
--- field name in the script without unpacking it. The token guards against an
--- older copy's stop() clearing a newer copy's handle.
 local TOKEN = {}
 
 if type(_G.__mrd) == "table" and type(_G.__mrd.stop) == "function" then
@@ -78,7 +75,7 @@ end
 -- settings
 -- ---------------------------------------------------------------------------
 
-local Cfg = { theme = "Default" }
+local Cfg = { theme = "Dark" }
 
 local function loadSettings()
     if type(isfile) ~= "function" or not isfile(SETTINGS) then return end
@@ -123,7 +120,7 @@ local Aim = {
 local Hitbox = {
     on = false, teamCheck = true,
     size = 6,
-    look = "Visible",
+    look = "Visible",          -- Visible | Invisible | Original
     part = "HumanoidRootPart",
     color = Color3.fromRGB(255, 70, 70),
 }
@@ -202,8 +199,8 @@ end
 -- drawing pool
 -- ---------------------------------------------------------------------------
 -- A set holds one Drawing per key, plus a "bones" key that holds an ARRAY of
--- Drawings. That array is the reason an earlier build leaked: iterating the
--- set called :Remove() on a table, pcall swallowed the error, and the skeleton
+-- Drawings. That array is the reason the old build leaked: iterating the set
+-- called :Remove() on a table, pcall swallowed the error, and the skeleton
 -- lines stayed on screen forever. Both helpers below handle it by name.
 
 local DRAW  = {}
@@ -675,6 +672,11 @@ local function restoreHitboxes()
 end
 
 local function applyHitboxes()
+    -- No pruning here. Dropping entries on part.Parent == nil looks tidy and is
+    -- wrong: a part can be parentless for a frame, and losing the entry means
+    -- the next pass records the ALREADY RESIZED size as the original, so the
+    -- restore puts back the big box. Dead parts are harmless -- restoreHitboxes
+    -- pcalls every write.
     for _, c in ipairs(candidates(Hitbox.teamCheck)) do
         local target
         if Hitbox.part == "Head" then
@@ -719,10 +721,10 @@ local function applyHitboxes()
 end
 
 -- ---------------------------------------------------------------------------
--- Rayfield
+-- WindUI
 -- ---------------------------------------------------------------------------
 
-local Rayfield
+local WindUI
 
 local function fetch(url)
     if type(httpget) == "function" then
@@ -741,72 +743,32 @@ local function bootUI()
         if type(got) == "string" and #got > 50000 then body = got break end
     end
     if not body then
-        warn("[" .. BRAND .. "] Rayfield download failed on both paths")
+        warn("[" .. BRAND .. "] WindUI download failed on both paths")
         return nil
     end
 
-    local fn, cerr = loadstring(body, "rayfield")
+    local fn, cerr = loadstring(body, "windui")
     if type(fn) ~= "function" then
-        warn("[" .. BRAND .. "] Rayfield did not compile: " .. tostring(cerr))
+        warn("[" .. BRAND .. "] WindUI did not compile: " .. tostring(cerr))
         return nil
     end
 
     local ok, res = pcall(fn)
     if not ok then
-        warn("[" .. BRAND .. "] Rayfield errored while running: " .. tostring(res))
+        warn("[" .. BRAND .. "] WindUI errored while running: " .. tostring(res))
         return nil
     end
 
     if type(res) ~= "table" or type(res.CreateWindow) ~= "function" then
-        warn("[" .. BRAND .. "] Rayfield returned " .. type(res) .. " with no CreateWindow")
+        warn("[" .. BRAND .. "] WindUI returned " .. type(res) .. " with no CreateWindow")
         return nil
     end
 
     return res
 end
 
--- Rayfield's GrabKeyFromSite calls HttpGet with no pcall, so a dead URL kills
--- the script before the key window. Fetch here instead, tolerantly, and hand
--- Rayfield a plain list: every key in the file, plus the fallback.
---
--- keys.txt is one key per line. Lines starting with # are comments. Anything
--- shorter than 4 characters or longer than 128 is dropped rather than accepted,
--- because a truncated download that yields "" would otherwise match an empty
--- input box.
-local function acceptedKeys()
-    local keys = { FALLBACK_KEY }
-    local body = fetch(KEY_URL)
-    if type(body) ~= "string" then
-        log("key file unreachable, fallback only")
-        return keys
-    end
-
-    local seen, n = { [FALLBACK_KEY] = true }, 0
-    for line in body:gmatch("[^\r\n]+") do
-        local key = line:gsub("%s+", "")
-        if not key:match("^#") and #key >= 4 and #key <= 128 and not seen[key] then
-            seen[key] = true
-            keys[#keys + 1] = key
-            n = n + 1
-        end
-    end
-    log("%d keys loaded from file", n)
-    return keys
-end
-
--- Rayfield phones two things home when a window is created: a reporter that
--- posts to sirius-software-ltd.workers.dev and an SIA client that counts which
--- elements people touch. Both are gated on getgenv().RAYFIELD_ANALYTICS, so
--- setting it false before the library loads kills them at the source. Do not
--- use DISABLE_RAYFIELD_REQUESTS here: that also stops the Lucide icon sheet
--- from downloading, and every tab icon comes from it.
-pcall(function()
-    local env = getgenv()
-    if type(env) == "table" then env.RAYFIELD_ANALYTICS = false end
-end)
-
-Rayfield = bootUI()
-if not Rayfield then
+WindUI = bootUI()
+if not WindUI then
     return
 end
 
@@ -814,135 +776,161 @@ local AimParts    = {"Head", "HumanoidRootPart", "UpperTorso", "Torso"}
 local HitboxParts = {"HumanoidRootPart", "Head"}
 
 local Window
-local UI = {}   -- element handles, so Clean can flip the switches the flags own
+local UI = {}     -- refs to the master toggles, so Clean and Unload can flip them
 
-local function notify(title, content, duration)
+local function notify(title, content, icon, duration)
+    if not WindUI then return end
     pcall(function()
-        Rayfield:Notify({
+        WindUI:Notify({
             Title = tostring(title),
             Content = tostring(content),
+            Icon = icon or "info",
             Duration = duration or 4,
         })
     end)
 end
 
 local function buildApp()
-    -- CreateWindow blocks until the key gate resolves. It returns nil when the
-    -- player closes the key window or the gate is torn down, and it raises when
-    -- game:GetObjects cannot pull the key UI asset. Both mean "no window", so
-    -- the call is guarded and the nil is checked before any tab is built.
-    local okWindow, made = pcall(function()
-        return Rayfield:CreateWindow({
-            Name = BRAND,
-            LoadingTitle = BRAND,
-            LoadingSubtitle = "v" .. VERSION,
-            Theme = Cfg.theme,
+    -- A saved theme name that WindUI no longer ships would break the window on
+    -- the next launch, so the first attempt is guarded and falls back to Dark.
+    local okBuild, built = pcall(function()
+        return WindUI:CreateWindow({
+            Title = BRAND,
+            Author = "meridian  |  v" .. VERSION,
+            Folder = BRAND,
             Icon = "zap",
-            DisableBuildWarnings = true,
-            KeySystem = true,
-            KeySettings = {
+            Size = UDim2.fromOffset(820, 580),
+            Theme = Cfg.theme,
+            NewElements = true,
+            HideSearchBar = false,
+            Topbar = { Height = 44, ButtonsType = "Mac" },
+            OpenButton = {
                 Title = BRAND,
-                Subtitle = "Key required",
-                Note = "Paste your key below. One key per user.",
-                FileName = "MeridianKey",
-                SaveKey = true,
-                GrabKeyFromSite = false,
-                Key = acceptedKeys(),
-                MaxAttempts = 5,
+                Enabled = true,
+                Draggable = true,
+                CornerRadius = UDim.new(1, 0),
+                StrokeThickness = 2,
             },
-            ConfigurationSaving = { Enabled = false },
-            Discord = { Enabled = false },
         })
     end)
 
-    if not okWindow then
-        warn("[" .. BRAND .. "] key gate failed: " .. tostring(made))
-        return false
+    if not okBuild or not built then
+        warn("[" .. BRAND .. "] theme " .. tostring(Cfg.theme) .. " refused, retrying on Dark")
+        Cfg.theme = "Dark"
+        saveSettings()
+        Window = WindUI:CreateWindow({
+            Title = BRAND,
+            Author = "meridian  |  v" .. VERSION,
+            Folder = BRAND,
+            Icon = "zap",
+            Size = UDim2.fromOffset(820, 580),
+            Theme = "Dark",
+            NewElements = true,
+            HideSearchBar = false,
+            Topbar = { Height = 44, ButtonsType = "Mac" },
+            OpenButton = {
+                Title = BRAND,
+                Enabled = true,
+                Draggable = true,
+                CornerRadius = UDim.new(1, 0),
+                StrokeThickness = 2,
+            },
+        })
+    else
+        Window = built
     end
-    if not made then
-        log("key gate closed without a window")
-        return false
-    end
-    Window = made
+
+    pcall(function()
+        Window:Tag({ Title = "v" .. VERSION, Icon = "tag", Color = Color3.fromHex("#7aa2ff") })
+    end)
+
+    local combat = Window:Section({ Title = "Combat", Opened = true })
+    local sys    = Window:Section({ Title = "System", Opened = true })
 
     -- Visuals --------------------------------------------------------------
 
-    local visTab = Window:CreateTab("Visuals", "eye")
+    local visTab = combat:Tab({
+        Title = "Visuals",
+        Desc = "ESP, skeleton, chams",
+        Icon = "eye",
+    })
 
-    visTab:CreateSection("ESP")
+    visTab:Section({ Title = "ESP" })
 
-    UI.espOn = visTab:CreateToggle({
-        Name = "Enabled",
-        CurrentValue = Esp.on,
-        Flag = "esp_on",
+    UI.espOn = visTab:Toggle({
+        Title = "Enabled",
+        Desc = DrawingAPI and "Drawn with the Drawing API, no Instances in the tree"
+            or "This executor has no Drawing API, overlays cannot run",
+        Value = Esp.on,
         Callback = function(v)
             Esp.on = v
             if v and not DrawingAPI then
                 Esp.on = false
-                notify("No Drawing API", "This executor cannot draw overlays", 5)
+                notify("No Drawing API", "This executor cannot draw overlays", "alert-circle", 5)
                 return
             end
             if not v then dropAll() end
         end,
     })
 
-    visTab:CreateToggle({
-        Name = "Team check",
-        CurrentValue = Esp.teamCheck,
-        Flag = "esp_team",
+    visTab:Toggle({
+        Title = "Team check",
+        Desc = "Skip players on your own team",
+        Value = Esp.teamCheck,
         Callback = function(v)
             Esp.teamCheck = v
             dropAll()
         end,
     })
 
-    visTab:CreateToggle({
-        Name = "Box", CurrentValue = Esp.box, Flag = "esp_box",
-        Callback = function(v) Esp.box = v end,
+    visTab:Toggle({
+        Title = "Box", Desc = "Outline around the character, tinted by team",
+        Value = Esp.box, Callback = function(v) Esp.box = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Fill", CurrentValue = Esp.fill, Flag = "esp_fill",
-        Callback = function(v) Esp.fill = v end,
+    visTab:Toggle({
+        Title = "Fill", Desc = "Tinted panel inside the box",
+        Value = Esp.fill, Callback = function(v) Esp.fill = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Health bar", CurrentValue = Esp.healthBar, Flag = "esp_hpbar",
-        Callback = function(v) Esp.healthBar = v end,
+    visTab:Toggle({
+        Title = "Health bar", Desc = "Vertical bar left of the box",
+        Value = Esp.healthBar, Callback = function(v) Esp.healthBar = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Health text", CurrentValue = Esp.healthText, Flag = "esp_hptext",
-        Callback = function(v) Esp.healthText = v end,
+    visTab:Toggle({
+        Title = "Health text", Desc = "Exact numbers above the box",
+        Value = Esp.healthText, Callback = function(v) Esp.healthText = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Name", CurrentValue = Esp.name, Flag = "esp_name",
-        Callback = function(v) Esp.name = v end,
+    visTab:Toggle({
+        Title = "Name", Desc = "Display name above the box",
+        Value = Esp.name, Callback = function(v) Esp.name = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Distance", CurrentValue = Esp.distance, Flag = "esp_dist",
-        Callback = function(v) Esp.distance = v end,
+    visTab:Toggle({
+        Title = "Distance", Desc = "Metres below the box",
+        Value = Esp.distance, Callback = function(v) Esp.distance = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Held tool", CurrentValue = Esp.tool, Flag = "esp_tool",
-        Callback = function(v) Esp.tool = v end,
+    visTab:Toggle({
+        Title = "Held tool", Desc = "Weapon or item in their hands",
+        Value = Esp.tool, Callback = function(v) Esp.tool = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Tracer", CurrentValue = Esp.tracer, Flag = "esp_tracer",
-        Callback = function(v) Esp.tracer = v end,
+    visTab:Toggle({
+        Title = "Tracer", Desc = "Line from your screen to each target",
+        Value = Esp.tracer, Callback = function(v) Esp.tracer = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Skeleton", CurrentValue = Esp.skeleton, Flag = "esp_bones",
-        Callback = function(v) Esp.skeleton = v end,
+    visTab:Toggle({
+        Title = "Skeleton", Desc = "Bones between every Motor6D joint",
+        Value = Esp.skeleton, Callback = function(v) Esp.skeleton = v end,
     })
 
-    visTab:CreateToggle({
-        Name = "Chams", CurrentValue = Esp.chams, Flag = "esp_chams",
+    visTab:Toggle({
+        Title = "Chams", Desc = "Highlight through walls",
+        Value = Esp.chams,
         Callback = function(v)
             Esp.chams = v
             if not v then
@@ -951,218 +939,189 @@ local function buildApp()
         end,
     })
 
-    visTab:CreateToggle({
-        Name = "Visible only", CurrentValue = Esp.visibleOnly, Flag = "esp_los",
-        Callback = function(v) Esp.visibleOnly = v end,
+    visTab:Toggle({
+        Title = "Visible only", Desc = "Hide anyone behind cover",
+        Value = Esp.visibleOnly, Callback = function(v) Esp.visibleOnly = v end,
     })
 
-    visTab:CreateSlider({
-        Name = "Range",
-        Range = {100, 3000},
-        Increment = 50,
-        Suffix = "studs",
-        CurrentValue = Esp.maxDistance,
-        Flag = "esp_range",
+    visTab:Slider({
+        Title = "Range", Desc = "Nothing further than this is drawn",
+        Step = 50,
+        Value = { Min = 100, Max = 3000, Default = Esp.maxDistance },
         Callback = function(v) Esp.maxDistance = v end,
     })
 
     -- Aim ------------------------------------------------------------------
 
-    local aimTab = Window:CreateTab("Aim", "crosshair")
+    local aimTab = combat:Tab({
+        Title = "Aim",
+        Desc = "Camera aim with smoothing",
+        Icon = "crosshair",
+    })
 
-    aimTab:CreateParagraph({
+    aimTab:Paragraph({
         Title = "What this aim does",
-        Content = "Moves only your camera CFrame. It does not emit input and does not model "
+        Desc = "Moves only your camera CFrame. It does not emit input and does not model "
             .. "interpolation or latency: the aim goes to where your client has the target, "
             .. "not where the server does.",
     })
 
-    aimTab:CreateSection("Behaviour")
+    aimTab:Section({ Title = "Behaviour" })
 
-    UI.aimOn = aimTab:CreateToggle({
-        Name = "Enabled", CurrentValue = Aim.on, Flag = "aim_on",
-        Callback = function(v) Aim.on = v end,
+    UI.aimOn = aimTab:Toggle({
+        Title = "Enabled", Desc = "Hold the key below to lock on",
+        Value = Aim.on, Callback = function(v) Aim.on = v end,
     })
 
-    aimTab:CreateToggle({
-        Name = "Team check", CurrentValue = Aim.teamCheck, Flag = "aim_team",
-        Callback = function(v) Aim.teamCheck = v end,
+    aimTab:Toggle({
+        Title = "Team check", Desc = "Never lock a teammate",
+        Value = Aim.teamCheck, Callback = function(v) Aim.teamCheck = v end,
     })
 
-    aimTab:CreateToggle({
-        Name = "Line of sight", CurrentValue = Aim.visibleOnly, Flag = "aim_los",
-        Callback = function(v) Aim.visibleOnly = v end,
+    aimTab:Toggle({
+        Title = "Line of sight", Desc = "Ignore players behind cover",
+        Value = Aim.visibleOnly, Callback = function(v) Aim.visibleOnly = v end,
     })
 
-    aimTab:CreateDropdown({
-        Name = "Hold key",
-        Options = AimKeys,
-        CurrentOption = Aim.key,
-        Flag = "aim_key",
+    aimTab:Dropdown({
+        Title = "Hold key", Desc = "Aim only while this is held",
+        Values = AimKeys, Value = Aim.key,
         Callback = function(choice) Aim.key = choice end,
     })
 
-    aimTab:CreateDropdown({
-        Name = "Target part",
-        Options = AimParts,
-        CurrentOption = Aim.part,
-        Flag = "aim_part",
+    aimTab:Dropdown({
+        Title = "Target part", Desc = "Head drops faster, root is easier to hit",
+        Values = AimParts, Value = Aim.part,
         Callback = function(choice) Aim.part = choice end,
     })
 
-    aimTab:CreateSection("Tuning")
+    aimTab:Section({ Title = "Tuning" })
 
-    aimTab:CreateSlider({
-        Name = "Field of view",
-        Range = {20, 900},
-        Increment = 10,
-        Suffix = "px",
-        CurrentValue = Aim.fov,
-        Flag = "aim_fov",
+    aimTab:Slider({
+        Title = "Field of view", Desc = "Radius in pixels around the crosshair",
+        Step = 10,
+        Value = { Min = 20, Max = 900, Default = Aim.fov },
         Callback = function(v) Aim.fov = v end,
     })
 
-    aimTab:CreateSlider({
-        Name = "Smoothing",
-        Range = {2, 100},
-        Increment = 1,
-        CurrentValue = math.floor(Aim.smooth * 100),
-        Flag = "aim_smooth",
+    aimTab:Slider({
+        Title = "Smoothing", Desc = "Higher is slower and harder to spot",
+        Step = 1,
+        Value = { Min = 2, Max = 100, Default = math.floor(Aim.smooth * 100) },
         Callback = function(v) Aim.smooth = v / 100 end,
     })
 
-    aimTab:CreateSlider({
-        Name = "Prediction",
-        Range = {0, 300},
-        Increment = 5,
-        CurrentValue = Aim.prediction,
-        Flag = "aim_pred",
+    aimTab:Slider({
+        Title = "Prediction", Desc = "Lead by their velocity, 0 is off",
+        Step = 5,
+        Value = { Min = 0, Max = 300, Default = Aim.prediction },
         Callback = function(v) Aim.prediction = v end,
     })
 
     -- Hitbox ---------------------------------------------------------------
 
-    local hbTab = Window:CreateTab("Hitbox", "box")
+    local hbTab = combat:Tab({
+        Title = "Hitbox",
+        Desc = "Resizes their part on your client",
+        Icon = "box",
+    })
 
-    hbTab:CreateParagraph({
+    hbTab:Paragraph({
         Title = "What this does",
-        Content = "Sets the target's part size on your client. Your raycasts hit the bigger box. "
+        Desc = "Sets the target's part size on your client. Your raycasts hit the bigger box. "
             .. "The server accepts it only if it trusts your hit report; places that re-validate "
             .. "will ignore it.",
     })
 
-    hbTab:CreateSection("Settings")
-
-    UI.hitboxOn = hbTab:CreateToggle({
-        Name = "Enabled", CurrentValue = Hitbox.on, Flag = "hb_on",
+    UI.hitboxOn = hbTab:Toggle({
+        Title = "Enabled", Desc = "Every target gets a bigger part",
+        Value = Hitbox.on,
         Callback = function(v)
             Hitbox.on = v
             if not v then restoreHitboxes() end
         end,
     })
 
-    hbTab:CreateToggle({
-        Name = "Team check", CurrentValue = Hitbox.teamCheck, Flag = "hb_team",
-        Callback = function(v) Hitbox.teamCheck = v end,
+    hbTab:Toggle({
+        Title = "Team check", Desc = "Skip teammates",
+        Value = Hitbox.teamCheck, Callback = function(v) Hitbox.teamCheck = v end,
     })
 
-    hbTab:CreateDropdown({
-        Name = "Which part",
-        Options = HitboxParts,
-        CurrentOption = Hitbox.part,
-        Flag = "hb_part",
+    hbTab:Dropdown({
+        Title = "Which part", Desc = "Root is the usual choice",
+        Values = HitboxParts, Value = Hitbox.part,
         Callback = function(choice)
             restoreHitboxes()
             Hitbox.part = choice
         end,
     })
 
-    hbTab:CreateSlider({
-        Name = "Size",
-        Range = {2, 20},
-        Increment = 1,
-        Suffix = "studs",
-        CurrentValue = Hitbox.size,
-        Flag = "hb_size",
+    hbTab:Slider({
+        Title = "Size", Desc = "Studs, per side",
+        Step = 1,
+        Value = { Min = 2, Max = 20, Default = Hitbox.size },
         Callback = function(v) Hitbox.size = v end,
     })
 
-    hbTab:CreateDropdown({
-        Name = "Appearance",
-        Options = {"Visible", "Invisible", "Original"},
-        CurrentOption = Hitbox.look,
-        Flag = "hb_look",
+    UI.hitboxLook = hbTab:Dropdown({
+        Title = "Appearance",
+        Desc = "Visible paints the box neon red, Invisible hides it, Original leaves it alone",
+        Values = {"Visible", "Invisible", "Original"},
+        Value = Hitbox.look,
         Callback = function(choice)
             Hitbox.look = choice
             if Hitbox.on then pcall(applyHitboxes) end
         end,
     })
 
-    hbTab:CreateButton({
-        Name = "Restore hitboxes",
+    hbTab:Button({
+        Title = "Restore hitboxes", Icon = "rotate-ccw",
         Callback = function()
             restoreHitboxes()
-            notify("Restored", "Every hitbox is back to original size", 3)
+            notify("Restored", "Every hitbox is back to original size", "check", 3)
         end,
     })
 
     -- Settings -------------------------------------------------------------
 
-    local setTab = Window:CreateTab("Settings", "settings")
+    local setTab = sys:Tab({
+        Title = "Settings",
+        Desc = "Theme and cleanup",
+        Icon = "settings",
+    })
 
-    setTab:CreateSection("Theme")
+    setTab:Dropdown({
+        Title = "Theme", Desc = "WindUI themes",
+        Values = {"Dark", "Light", "Blue", "Green", "Red", "Purple", "Pink", "Orange", "Gray"},
+        Value = Cfg.theme,
+        Callback = function(choice)
+            Cfg.theme = choice
+            pcall(function() WindUI:SetTheme(choice) end)
+            saveSettings()
+        end,
+    })
 
-    -- The exact set Rayfield ships. Anything else falls through ChangeTheme's
-    -- pcall and shows an "Unable to Change Theme" notice instead of a theme.
-    local THEMES = {
-        "Default", "Ocean", "AmberGlow", "Light",
-        "Amethyst", "Green", "Bloom", "DarkBlue", "Serenity",
-    }
-
-    for _, themeName in ipairs(THEMES) do
-        setTab:CreateButton({
-            Name = themeName,
-            Callback = function()
-                -- ModifyTheme is a dot function on the window table, not a
-                -- method: a colon call passes Window as the theme name.
-                local ok = pcall(Window.ModifyTheme, themeName)
-                if ok then
-                    Cfg.theme = themeName
-                    saveSettings()
-                else
-                    notify("Theme failed", themeName .. " is not available", 3)
-                end
-            end,
-        })
-    end
-
-    setTab:CreateSection("Session")
-
-    setTab:CreateButton({
-        Name = "Clean everything",
+    setTab:Button({
+        Title = "Clean everything", Icon = "trash-2",
         Callback = function()
             Esp.on, Aim.on, Hitbox.on = false, false, false
             restoreHitboxes()
             dropAll()
-            -- The flags are off; without this the switches still read "on" and
-            -- the window lies about what the script is doing.
+            -- The feature flags are off, but the switches would still read "on"
+            -- without this. Flip them so the window tells the truth.
             for _, ref in ipairs({UI.espOn, UI.aimOn, UI.hitboxOn}) do
-                if type(ref) == "table" and type(ref.Set) == "function" then
-                    pcall(function() ref:Set(false) end)
-                end
+                pcall(function() ref:SetValue(false) end)
             end
-            notify("Clean", "Overlays gone, hitboxes restored", 3)
+            notify("Clean", "Overlays gone, hitboxes restored", "check", 3)
         end,
     })
 
-    setTab:CreateButton({
-        Name = "Unload",
+    setTab:Button({
+        Title = "Unload", Icon = "power",
         Callback = function()
             if type(_G.__mrd) == "table" then _G.__mrd.stop() end
         end,
     })
-
-    return true
 end
 
 -- ---------------------------------------------------------------------------
@@ -1212,13 +1171,7 @@ end
 -- start
 -- ---------------------------------------------------------------------------
 
--- buildApp yields inside the key gate, so a run that never passes the gate
--- must stop here rather than fall through to loops with no window to drive.
-if not buildApp() then
-    log("no window, exiting")
-    return
-end
-
+buildApp()
 pcall(watchPlayers)
 
 bind(RunService, "RenderStepped", frame)
@@ -1235,22 +1188,18 @@ local function stop()
     pcall(dropAll)
     pcall(restoreHitboxes)
     if FovRing then pcall(function() FovRing:Remove() end) FovRing = nil end
-    -- RayfieldLibrary:Destroy() is the only teardown that removes the ScreenGui
-    -- and disconnects the hide hotkey. The window table returned by CreateWindow
-    -- has no Destroy of its own, so checking Window.Destroy quietly did nothing
-    -- and a re-execute left the old interface sitting on screen.
-    if Rayfield and type(Rayfield.Destroy) == "function" then
-        pcall(Rayfield.Destroy, Rayfield)
-    end
-    Window = nil
-    UI = {}
+    pcall(function() if Window and Window.Destroy then Window:Destroy() end end)
+    Window, UI = nil, {}
     log("unloaded")
 end
 
+-- stop() and version only. Handing out the feature tables here would let anyone
+-- at the executor read every field name in the script without unpacking it.
 _G.__mrd = {
     stop = stop,
     version = VERSION,
 }
 
-notify("Ready", #Players:GetPlayers() .. " players online", 5)
+notify("Ready", #Players:GetPlayers() .. " players online. Use the " .. BRAND .. " pill to open.",
+       "check", 5)
 log("ready - " .. VERSION)
