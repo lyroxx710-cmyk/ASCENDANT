@@ -1,5 +1,5 @@
 -- UNIVERSAL -- a glass cheat menu for any Roblox place
--- v2.1.1
+-- v2.2.0
 --
 -- One script, any place. No game pin, no config file, no engine.
 -- Targets a real Roblox client: every datatype is expected to exist.
@@ -22,10 +22,10 @@
 -- Change this one string and the window title, the floating pill, the settings
 -- folder and every console line follow. Nothing else in the file hardcodes it.
 
-local BRAND    = "UNIVERSAL"
+local BRAND    = "MERIDIAN"
 
-local VERSION  = "2.1.1"
-local SETTINGS = "universal_settings.txt"
+local VERSION  = "2.2.0"
+local SETTINGS = "meridian_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
 
@@ -47,10 +47,10 @@ local LocalPlayer = Players.LocalPlayer
 local Camera      = Workspace.CurrentCamera
 
 local TOKEN = {}
-_G.__ETHERIUM_UNI_TOKEN = TOKEN
+_G.__MERIDIAN_TOKEN = TOKEN
 
-if type(_G.__ETHERIUM_UNI) == "table" and type(_G.__ETHERIUM_UNI.stop) == "function" then
-    pcall(_G.__ETHERIUM_UNI.stop)
+if type(_G.__MERIDIAN) == "table" and type(_G.__MERIDIAN.stop) == "function" then
+    pcall(_G.__MERIDIAN.stop)
 end
 
 local function log(fmt, ...)
@@ -285,7 +285,7 @@ local function updateChams(c)
     if not hl then
         local ok, made = pcall(function()
             local h = Instance.new("Highlight")
-            h.Name = "UniversalChams"
+            h.Name = "MeridianChams"
             h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             h.FillTransparency = 0.6
             h.OutlineTransparency = 0
@@ -791,7 +791,7 @@ local function buildApp()
     local okBuild, built = pcall(function()
         return WindUI:CreateWindow({
             Title = BRAND,
-            Author = "universal  |  v" .. VERSION,
+            Author = "meridian  |  v" .. VERSION,
             Folder = BRAND,
             Icon = "zap",
             Size = UDim2.fromOffset(820, 580),
@@ -815,7 +815,7 @@ local function buildApp()
         saveSettings()
         Window = WindUI:CreateWindow({
             Title = BRAND,
-            Author = "universal  |  v" .. VERSION,
+            Author = "meridian  |  v" .. VERSION,
             Folder = BRAND,
             Icon = "zap",
             Size = UDim2.fromOffset(820, 580),
@@ -1114,7 +1114,7 @@ local function buildApp()
     setTab:Button({
         Title = "Unload", Icon = "power",
         Callback = function()
-            if type(_G.__ETHERIUM_UNI) == "table" then _G.__ETHERIUM_UNI.stop() end
+            if type(_G.__MERIDIAN) == "table" then _G.__MERIDIAN.stop() end
         end,
     })
 end
@@ -1173,7 +1173,7 @@ bind(RunService, "RenderStepped", frame)
 bind(RunService, "Stepped", tick)
 
 local function stop()
-    if _G.__ETHERIUM_UNI_TOKEN == TOKEN then _G.__ETHERIUM_UNI_TOKEN = nil end
+    if _G.__MERIDIAN_TOKEN == TOKEN then _G.__MERIDIAN_TOKEN = nil end
     for _, conn in ipairs(connections) do pcall(function() conn:Disconnect() end) end
     for _, conn in ipairs(characterConnections) do pcall(function() conn:Disconnect() end) end
     connections, characterConnections = {}, {}
@@ -1185,7 +1185,7 @@ local function stop()
     log("unloaded")
 end
 
-_G.__ETHERIUM_UNI = {
+_G.__MERIDIAN = {
     stop = stop,
     version = VERSION,
     esp = Esp,

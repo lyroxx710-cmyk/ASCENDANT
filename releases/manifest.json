@@ -1,17 +1,17 @@
 {
     "ui":  "ui/windui.lua",
     "modules":  {
-                    "universal":  {
-                                      "version":  "2.1.1",
-                                      "path":  "releases/universal/v2.1.1/universal.lua",
-                                      "bytes":  16493,
-                                      "sha256":  "da488180381f6c75c69583bc00f2aa0cc8fe05a32efdfce4553be7664677af02",
-                                      "alt":  {
-                                                  "note":  "same source, WeAreDevs VM",
-                                                  "path":  "releases/universal/v2.1.1-wearedevs/universal.lua",
-                                                  "bytes":  231912,
-                                                  "sha256":  "d24f258ef83ad6698d9d44fb7f268de68f02c06d6dd0b17efa28f7ecb5e069c6"
-                                              }
-                                  }
+                    "meridian":  {
+                                     "version":  "2.2.0",
+                                     "path":  "releases/meridian/v2.2.0/meridian.lua",
+                                     "bytes":  16492,
+                                     "sha256":  "d1a6bed2b293e5cabebf2e2a286d60c4c879fb8036b658f20ba0c4ccb0b98c01"
+                                 },
+                    "legacy":  {
+                                   "note":  "previous name, still served",
+                                   "path":  "releases/universal/v2.1.1-wearedevs/universal.lua",
+                                   "bytes":  231912,
+                                   "sha256":  "d24f258ef83ad6698d9d44fb7f268de68f02c06d6dd0b17efa28f7ecb5e069c6"
+                               }
                 }
 }
