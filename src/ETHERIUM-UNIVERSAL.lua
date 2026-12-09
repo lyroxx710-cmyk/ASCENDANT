@@ -1,5 +1,5 @@
 -- ETHERIUM // UNIVERSAL
--- v2.0.0
+-- v2.1.0
 --
 -- One script, any place. No game pin, no config file, no engine.
 -- Targets a real Roblox client: every datatype is expected to exist.
@@ -16,7 +16,7 @@
 --   Hitbox resize is client-side geometry. Your raycasts hit the bigger part;
 --     the server accepts it only if it trusts your hit report.
 
-local VERSION  = "2.0.0"
+local VERSION  = "2.1.0"
 local SETTINGS = "etherium_uni.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
@@ -107,8 +107,9 @@ local Aim = {
 local Hitbox = {
     on = false, teamCheck = true,
     size = 6,
-    invisible = true,
+    look = "Visible",          -- Visible | Invisible | Original
     part = "HumanoidRootPart",
+    color = Color3.fromRGB(255, 70, 70),
 }
 
 -- ---------------------------------------------------------------------------
@@ -362,8 +363,12 @@ local function updateEsp()
 
         if skip then
             hideSet(set)
-            local hl = CHAMS[c.player]
-            if hl then pcall(function() hl.Enabled = false end) end
+            if not Esp.chams then
+                dropChams(c.player)
+            else
+                local hl = CHAMS[c.player]
+                if hl then pcall(function() hl.Enabled = false end) end
+            end
             continue
         end
 
@@ -646,12 +651,19 @@ local function restoreHitboxes()
             part.Size = saved.size
             part.Transparency = saved.transparency
             part.CanCollide = saved.collide
+            part.Color = saved.color
+            part.Material = saved.material
         end)
     end
     HITBOX = {}
 end
 
 local function applyHitboxes()
+    -- No pruning here. Dropping entries on part.Parent == nil looks tidy and is
+    -- wrong: a part can be parentless for a frame, and losing the entry means
+    -- the next pass records the ALREADY RESIZED size as the original, so the
+    -- restore puts back the big box. Dead parts are harmless -- restoreHitboxes
+    -- pcalls every write.
     for _, c in ipairs(candidates(Hitbox.teamCheck)) do
         local target
         if Hitbox.part == "Head" then
@@ -666,6 +678,8 @@ local function applyHitboxes()
                     size = target.Size,
                     transparency = target.Transparency,
                     collide = target.CanCollide,
+                    color = target.Color,
+                    material = target.Material,
                 }
             end
 
@@ -675,7 +689,19 @@ local function applyHitboxes()
                     target.Size = wanted
                 end
                 target.CanCollide = false
-                if Hitbox.invisible then target.Transparency = 1 end
+
+                if Hitbox.look == "Invisible" then
+                    target.Transparency = 1
+                elseif Hitbox.look == "Visible" then
+                    target.Transparency = 0.35
+                    target.Color = Hitbox.color
+                    target.Material = Enum.Material.Neon
+                else
+                    local saved = HITBOX[target]
+                    target.Transparency = saved.transparency
+                    target.Color = saved.color
+                    target.Material = saved.material
+                end
             end)
         end
     end
@@ -737,6 +763,7 @@ local AimParts    = {"Head", "HumanoidRootPart", "UpperTorso", "Torso"}
 local HitboxParts = {"HumanoidRootPart", "Head"}
 
 local Window
+local UI = {}     -- refs to the master toggles, so Clean and Unload can flip them
 
 local function notify(title, content, icon, duration)
     if not WindUI then return end
@@ -751,24 +778,54 @@ local function notify(title, content, icon, duration)
 end
 
 local function buildApp()
-    Window = WindUI:CreateWindow({
-        Title = "ETHERIUM",
-        Author = "universal  |  v" .. VERSION,
-        Folder = "Etherium",
-        Icon = "zap",
-        Size = UDim2.fromOffset(820, 580),
-        Theme = Cfg.theme,
-        NewElements = true,
-        HideSearchBar = false,
-        Topbar = { Height = 44, ButtonsType = "Mac" },
-        OpenButton = {
+    -- A saved theme name that WindUI no longer ships would break the window on
+    -- the next launch, so the first attempt is guarded and falls back to Dark.
+    local okBuild, built = pcall(function()
+        return WindUI:CreateWindow({
             Title = "ETHERIUM",
-            Enabled = true,
-            Draggable = true,
-            CornerRadius = UDim.new(1, 0),
-            StrokeThickness = 2,
-        },
-    })
+            Author = "universal  |  v" .. VERSION,
+            Folder = "Etherium",
+            Icon = "zap",
+            Size = UDim2.fromOffset(820, 580),
+            Theme = Cfg.theme,
+            NewElements = true,
+            HideSearchBar = false,
+            Topbar = { Height = 44, ButtonsType = "Mac" },
+            OpenButton = {
+                Title = "ETHERIUM",
+                Enabled = true,
+                Draggable = true,
+                CornerRadius = UDim.new(1, 0),
+                StrokeThickness = 2,
+            },
+        })
+    end)
+
+    if not okBuild or not built then
+        warn("[ETHERIUM] theme " .. tostring(Cfg.theme) .. " refused, retrying on Dark")
+        Cfg.theme = "Dark"
+        saveSettings()
+        Window = WindUI:CreateWindow({
+            Title = "ETHERIUM",
+            Author = "universal  |  v" .. VERSION,
+            Folder = "Etherium",
+            Icon = "zap",
+            Size = UDim2.fromOffset(820, 580),
+            Theme = "Dark",
+            NewElements = true,
+            HideSearchBar = false,
+            Topbar = { Height = 44, ButtonsType = "Mac" },
+            OpenButton = {
+                Title = "ETHERIUM",
+                Enabled = true,
+                Draggable = true,
+                CornerRadius = UDim.new(1, 0),
+                StrokeThickness = 2,
+            },
+        })
+    else
+        Window = built
+    end
 
     pcall(function()
         Window:Tag({ Title = "v" .. VERSION, Icon = "tag", Color = Color3.fromHex("#7aa2ff") })
@@ -787,7 +844,7 @@ local function buildApp()
 
     visTab:Section({ Title = "ESP" })
 
-    visTab:Toggle({
+    UI.espOn = visTab:Toggle({
         Title = "Enabled",
         Desc = DrawingAPI and "Drawn with the Drawing API, no Instances in the tree"
             or "This executor has no Drawing API, overlays cannot run",
@@ -898,7 +955,7 @@ local function buildApp()
 
     aimTab:Section({ Title = "Behaviour" })
 
-    aimTab:Toggle({
+    UI.aimOn = aimTab:Toggle({
         Title = "Enabled", Desc = "Hold the key below to lock on",
         Value = Aim.on, Callback = function(v) Aim.on = v end,
     })
@@ -963,7 +1020,7 @@ local function buildApp()
             .. "will ignore it.",
     })
 
-    hbTab:Toggle({
+    UI.hitboxOn = hbTab:Toggle({
         Title = "Enabled", Desc = "Every target gets a bigger part",
         Value = Hitbox.on,
         Callback = function(v)
@@ -993,9 +1050,15 @@ local function buildApp()
         Callback = function(v) Hitbox.size = v end,
     })
 
-    hbTab:Toggle({
-        Title = "Invisible", Desc = "Make the resized part transparent",
-        Value = Hitbox.invisible, Callback = function(v) Hitbox.invisible = v end,
+    UI.hitboxLook = hbTab:Dropdown({
+        Title = "Appearance",
+        Desc = "Visible paints the box neon red, Invisible hides it, Original leaves it alone",
+        Values = {"Visible", "Invisible", "Original"},
+        Value = Hitbox.look,
+        Callback = function(choice)
+            Hitbox.look = choice
+            if Hitbox.on then pcall(applyHitboxes) end
+        end,
     })
 
     hbTab:Button({
@@ -1031,6 +1094,11 @@ local function buildApp()
             Esp.on, Aim.on, Hitbox.on = false, false, false
             restoreHitboxes()
             dropAll()
+            -- The feature flags are off, but the switches would still read "on"
+            -- without this. Flip them so the window tells the truth.
+            for _, ref in ipairs({UI.espOn, UI.aimOn, UI.hitboxOn}) do
+                pcall(function() ref:SetValue(false) end)
+            end
             notify("Clean", "Overlays gone, hitboxes restored", "check", 3)
         end,
     })
@@ -1048,6 +1116,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local connections = {}
+local characterConnections = {}
 
 local function bind(service, signal, fn)
     local ok, conn = pcall(function() return service[signal]:Connect(fn) end)
@@ -1074,12 +1143,14 @@ local function watchPlayers()
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
             pcall(function()
-                plr.CharacterAdded:Connect(function() dropPlayer(plr) end)
+                local conn = plr.CharacterAdded:Connect(function() dropPlayer(plr) end)
+                if conn then characterConnections[#characterConnections + 1] = conn end
             end)
         end
     end
     pcall(function()
-        Players.PlayerRemoving:Connect(function(plr) dropPlayer(plr) end)
+        local conn = Players.PlayerRemoving:Connect(function(plr) dropPlayer(plr) end)
+        if conn then characterConnections[#characterConnections + 1] = conn end
     end)
 end
 
@@ -1096,12 +1167,13 @@ bind(RunService, "Stepped", tick)
 local function stop()
     if _G.__ETHERIUM_UNI_TOKEN == TOKEN then _G.__ETHERIUM_UNI_TOKEN = nil end
     for _, conn in ipairs(connections) do pcall(function() conn:Disconnect() end) end
-    connections = {}
+    for _, conn in ipairs(characterConnections) do pcall(function() conn:Disconnect() end) end
+    connections, characterConnections = {}, {}
     pcall(dropAll)
     pcall(restoreHitboxes)
     if FovRing then pcall(function() FovRing:Remove() end) FovRing = nil end
     pcall(function() if Window and Window.Destroy then Window:Destroy() end end)
-    Window = nil
+    Window, UI = nil, {}
     log("unloaded")
 end
 
