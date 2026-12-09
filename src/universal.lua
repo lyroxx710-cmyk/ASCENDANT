@@ -1,5 +1,5 @@
 -- UNIVERSAL -- a glass cheat menu for any Roblox place
--- v2.1.0
+-- v2.1.1
 --
 -- One script, any place. No game pin, no config file, no engine.
 -- Targets a real Roblox client: every datatype is expected to exist.
@@ -24,7 +24,7 @@
 
 local BRAND    = "UNIVERSAL"
 
-local VERSION  = "2.1.0"
+local VERSION  = "2.1.1"
 local SETTINGS = "universal_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"

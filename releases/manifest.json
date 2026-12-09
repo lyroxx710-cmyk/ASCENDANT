@@ -2,10 +2,10 @@
     "ui":  "ui/windui.lua",
     "modules":  {
                     "universal":  {
-                                      "version":  "2.1.0",
-                                      "path":  "releases/universal/v2.1.0/universal.lua",
-                                      "bytes":  181538,
-                                      "sha256":  "aad29c217f7267ef87a486303b55a50b175cebc19a8d5b952fca667ed34ed74b"
+                                      "version":  "2.1.1",
+                                      "path":  "releases/universal/v2.1.1/universal.lua",
+                                      "bytes":  16493,
+                                      "sha256":  "da488180381f6c75c69583bc00f2aa0cc8fe05a32efdfce4553be7664677af02"
                                   }
                 }
 }
