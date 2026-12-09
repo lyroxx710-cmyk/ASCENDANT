@@ -1,31 +1,18 @@
 {
+    "note": "MERIDIAN is delivered by FlowAuth. There is no public build to load: authentication lives inside FlowAuth's runtime, and a URL that serves the menu without a key would defeat it.",
+    "upload": {
+        "file": "src/meridian.lua",
+        "version": "3.2.0",
+        "bytes": 53113,
+        "note": "upload this to your FlowAuth project, then publish"
+    },
     "ui": "ui/windui.lua",
-    "source": "src/meridian.lua",
-    "note": "FlowAuth owns authentication. gate.lua asks for the key and hands it to the FlowAuth loader; meridian.lua is what FlowAuth delivers once the key passes.",
     "modules": {
-        "gate": {
-            "version": "1.0.1",
-            "path": "releases/gate/v1.0.1/gate.lua",
-            "bytes": 9781,
-            "sha256": "e6fc5f37033d521d5caad9a74a88e6e297dc4d6fe9b4c373ec325395eec5a6ae",
-            "note": "this is the file you hand out"
-        },
-        "gate_source": {
-            "version": "1.0.1",
-            "path": "src/gate.lua",
-            "note": "unobfuscated gate"
-        },
-        "meridian": {
-            "version": "3.1.0",
-            "path": "releases/meridian/v3.1.0/meridian.lua",
-            "bytes": 16385,
-            "sha256": "b172e2b76e060de613ba5ba5a68bc8f2c9819324fd159804e340ab09aa61595c",
-            "note": "reference build. FlowAuth delivers the protected copy, not this URL"
-        },
-        "meridian_source": {
-            "version": "3.0.0",
-            "path": "src/meridian.lua",
-            "note": "upload this to FlowAuth"
+        "legacy": {
+            "note": "pre-FlowAuth builds, kept for history. No key gate.",
+            "path": "releases/universal/v2.1.1-wearedevs/universal.lua",
+            "bytes": 231912,
+            "sha256": "d24f258ef83ad6698d9d44fb7f268de68f02c06d6dd0b17efa28f7ecb5e069c6"
         }
     }
 }

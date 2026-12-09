@@ -1,9 +1,14 @@
 -- MERIDIAN -- a glass cheat menu for any Roblox place
--- v3.0.0
+-- v3.2.0
 --
--- No key system in here. Authentication is FlowAuth's job: the loader checks the
--- key on their server and only then hands this file over, so a gate inside the
--- script would be a second prompt for the same thing.
+-- Authentication is FlowAuth. The block right below this header is flow_init:
+-- FlowAuth cuts it out of the uploaded source, protects it separately, and runs
+-- it before authentication. Whatever it returns is the key FlowAuth checks. The
+-- rest of this file stays locked until that key is accepted.
+--
+-- That block is public, readable code by design. It holds the key panel and
+-- nothing else -- no secrets, no paid logic, and no variables from the script
+-- below it, because at the moment it runs none of them exist yet.
 --
 -- One script, any place. No game pin, no config file, no engine.
 -- Targets a real Roblox client: every datatype is expected to exist.
@@ -21,6 +26,311 @@
 --     the server accepts it only if it trusts your hit report.
 
 -- ---------------------------------------------------------------------------
+-- KEY PANEL (flow_init)
+-- ---------------------------------------------------------------------------
+-- Must stay the first statement in this file: FlowAuth looks for it there.
+-- Comments and compiler directives may precede it, nothing else.
+--
+-- currentKey is whatever the loader was called with. A saved key returns
+-- immediately and the panel never appears. Returning nil hands the decision
+-- back to FlowAuth, which keeps the supplied key or falls back to script_key.
+
+flow_init(function(currentKey)
+    if type(currentKey) == "string" and currentKey ~= "" then
+        return currentKey
+    end
+
+    -- One place to change the get-key link. Leave it empty and the button is
+    -- not drawn. FlowAuth's own helper is tried first, then this.
+    local GET_KEY_URL = ""
+    local KEY_FILE    = "meridian_key.txt"
+
+    local function saved()
+        if type(isfile) ~= "function" or type(readfile) ~= "function" then return nil end
+        local ok, present = pcall(isfile, KEY_FILE)
+        if not ok or not present then return nil end
+        local ok2, body = pcall(readfile, KEY_FILE)
+        if not ok2 or type(body) ~= "string" then return nil end
+        local k = body:gsub("%s+", "")
+        if #k < 4 or #k > 512 then return nil end
+        return k
+    end
+
+    local stored = saved()
+    if stored then return stored end
+
+    local Players      = game:GetService("Players")
+    local UIS          = game:GetService("UserInputService")
+    local TweenService = game:GetService("TweenService")
+
+    local ACCENT = Color3.fromHex("#7aa2ff")
+    local DANGER = Color3.fromHex("#ff6b6b")
+
+    local function corner(inst, r)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, r)
+        c.Parent = inst
+    end
+
+    local holder
+    local okH, hui = pcall(function() return gethui and gethui() end)
+    if okH and hui then holder = hui else
+        holder = Players.LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "MeridianKey"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 1000
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = holder
+
+    local veil = Instance.new("Frame")
+    veil.Size = UDim2.fromScale(1, 1)
+    veil.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    veil.BackgroundTransparency = 1
+    veil.BorderSizePixel = 0
+    veil.ZIndex = 1
+    veil.Parent = gui
+    TweenService:Create(veil, TweenInfo.new(0.35), { BackgroundTransparency = 0.35 }):Play()
+
+    local panel = Instance.new("Frame")
+    panel.AnchorPoint = Vector2.new(0.5, 0.5)
+    panel.Position = UDim2.fromScale(0.5, 0.5)
+    panel.Size = UDim2.fromOffset(400, 276)
+    panel.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
+    panel.BackgroundTransparency = 0.06
+    panel.BorderSizePixel = 0
+    panel.ZIndex = 2
+    panel.Parent = gui
+    corner(panel, 16)
+
+    local ps = Instance.new("UIStroke")
+    ps.Color = Color3.fromRGB(255, 255, 255)
+    ps.Transparency = 0.86
+    ps.Thickness = 1
+    ps.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    ps.Parent = panel
+
+    local glow = Instance.new("Frame")
+    glow.Size = UDim2.new(1, 0, 0, 96)
+    glow.BackgroundColor3 = ACCENT
+    glow.BackgroundTransparency = 0.93
+    glow.BorderSizePixel = 0
+    glow.ZIndex = 2
+    glow.Parent = panel
+    corner(glow, 16)
+    local fade = Instance.new("UIGradient")
+    fade.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.55),
+        NumberSequenceKeypoint.new(1, 1),
+    })
+    fade.Rotation = 90
+    fade.Parent = glow
+
+    local title = Instance.new("TextLabel")
+    title.BackgroundTransparency = 1
+    title.Position = UDim2.fromOffset(24, 22)
+    title.Size = UDim2.new(1, -48, 0, 24)
+    title.Font = Enum.Font.GothamBold
+    title.Text = "MERIDIAN"
+    title.TextSize = 19
+    title.TextColor3 = Color3.fromRGB(240, 242, 248)
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.ZIndex = 3
+    title.Parent = panel
+
+    local sub = Instance.new("TextLabel")
+    sub.BackgroundTransparency = 1
+    sub.Position = UDim2.fromOffset(24, 48)
+    sub.Size = UDim2.new(1, -48, 0, 16)
+    sub.Font = Enum.Font.Gotham
+    sub.Text = "Key required"
+    sub.TextSize = 12
+    sub.TextColor3 = Color3.fromRGB(122, 128, 145)
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.ZIndex = 3
+    sub.Parent = panel
+
+    local field = Instance.new("Frame")
+    field.Position = UDim2.fromOffset(24, 92)
+    field.Size = UDim2.new(1, -48, 0, 44)
+    field.BackgroundColor3 = Color3.fromRGB(24, 27, 36)
+    field.BorderSizePixel = 0
+    field.ZIndex = 3
+    field.Parent = panel
+    corner(field, 10)
+    local fs = Instance.new("UIStroke")
+    fs.Color = Color3.fromRGB(255, 255, 255)
+    fs.Transparency = 0.9
+    fs.Thickness = 1
+    fs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    fs.Parent = field
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, -28, 1, 0)
+    box.Position = UDim2.fromOffset(14, 0)
+    box.BackgroundTransparency = 1
+    box.Font = Enum.Font.Gotham
+    box.Text = ""
+    box.PlaceholderText = "cole sua key aqui"
+    box.PlaceholderColor3 = Color3.fromRGB(90, 95, 110)
+    box.TextSize = 14
+    box.TextColor3 = Color3.fromRGB(235, 238, 245)
+    box.TextXAlignment = Enum.TextXAlignment.Left
+    box.ClearTextOnFocus = false
+    box.ZIndex = 4
+    box.Parent = field
+
+    box.Focused:Connect(function()
+        TweenService:Create(fs, TweenInfo.new(0.15), { Transparency = 0.35, Color = ACCENT }):Play()
+    end)
+    box.FocusLost:Connect(function()
+        TweenService:Create(fs, TweenInfo.new(0.15), { Transparency = 0.9, Color = Color3.fromRGB(255, 255, 255) }):Play()
+    end)
+
+    local btn = Instance.new("TextButton")
+    btn.Position = UDim2.fromOffset(24, 150)
+    btn.Size = UDim2.new(1, -48, 0, 42)
+    btn.BackgroundColor3 = ACCENT
+    btn.BackgroundTransparency = 0.1
+    btn.BorderSizePixel = 0
+    btn.Font = Enum.Font.GothamBold
+    btn.Text = "Entrar"
+    btn.TextSize = 14
+    btn.TextColor3 = Color3.fromRGB(12, 14, 20)
+    btn.AutoButtonColor = false
+    btn.ZIndex = 3
+    btn.Parent = panel
+    corner(btn, 10)
+
+    btn.MouseEnter:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundTransparency = 0 }):Play()
+    end)
+    btn.MouseLeave:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundTransparency = 0.1 }):Play()
+    end)
+
+    local status = Instance.new("TextLabel")
+    status.BackgroundTransparency = 1
+    status.Position = UDim2.fromOffset(24, 202)
+    status.Size = UDim2.new(1, -48, 0, 34)
+    status.Font = Enum.Font.Gotham
+    status.Text = "Sua key e verificada no servidor da FlowAuth."
+    status.TextSize = 12
+    status.TextWrapped = true
+    status.TextYAlignment = Enum.TextYAlignment.Top
+    status.TextXAlignment = Enum.TextXAlignment.Left
+    status.TextColor3 = Color3.fromRGB(122, 128, 145)
+    status.ZIndex = 3
+    status.Parent = panel
+
+    -- get-key link: FlowAuth's helper first, then the constant above
+    local link = GET_KEY_URL
+    if link == "" then
+        local env = (getgenv and getgenv()) or _G
+        local f = type(env) == "table" and env.FlowAuth or nil
+        if type(f) == "table" and type(f.GetKeyLink) == "function" then
+            local okL, got = pcall(function() return f:GetKeyLink() end)
+            if okL and type(got) == "string" then link = got end
+        end
+    end
+
+    if link ~= "" then
+        local get = Instance.new("TextButton")
+        get.AnchorPoint = Vector2.new(1, 0)
+        get.Position = UDim2.new(1, -24, 1, -42)
+        get.Size = UDim2.fromOffset(120, 16)
+        get.BackgroundTransparency = 1
+        get.Font = Enum.Font.Gotham
+        get.Text = "pegar uma key"
+        get.TextSize = 11
+        get.TextColor3 = Color3.fromRGB(120, 150, 220)
+        get.TextXAlignment = Enum.TextXAlignment.Right
+        get.AutoButtonColor = false
+        get.ZIndex = 4
+        get.Parent = panel
+        get.MouseButton1Click:Connect(function()
+            if type(setclipboard) == "function" then pcall(setclipboard, link) end
+            get.Text = "link copiado"
+            get.TextColor3 = Color3.fromRGB(126, 231, 135)
+        end)
+    end
+
+    -- drag
+    local dragging, dragStart, startPos = false, nil, nil
+    panel.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = panel.Position
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local d = input.Position - dragStart
+        panel.Position = UDim2.new(
+            startPos.X.Scale, startPos.X.Offset + d.X,
+            startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end)
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    -- entrance + fit
+    TweenService:Create(panel, TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+        { Size = UDim2.fromOffset(400, 296) }):Play()
+
+    local scale = Instance.new("UIScale")
+    scale.Parent = panel
+    local function fit()
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        scale.Scale = math.min(1, (vp.X - 40) / 400, (vp.Y - 40) / 296)
+    end
+    fit()
+    pcall(function()
+        workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
+    end)
+
+    -- submit: hand the key back to FlowAuth, which checks it next
+    local answer = nil
+    local function submit()
+        if answer ~= nil then return end
+        local key = box.Text:gsub("%s+", "")
+        if #key < 4 then
+            status.Text = "Key vazia. Cola a key que voce recebeu."
+            status.TextColor3 = DANGER
+            return
+        end
+        btn.Text = "Conferindo"
+        btn.BackgroundTransparency = 0.45
+        box.TextEditable = false
+        status.Text = "Enviando pra FlowAuth..."
+        status.TextColor3 = Color3.fromRGB(122, 128, 145)
+        if type(writefile) == "function" then pcall(writefile, KEY_FILE, key) end
+        task.wait(0.18)
+        answer = key
+    end
+
+    btn.MouseButton1Click:Connect(submit)
+    box.FocusLost:Connect(function(enter) if enter then submit() end end)
+
+    -- FlowAuth takes over the moment this returns. Anything left on screen here
+    -- would sit on top of the menu, so the gui goes before the return.
+    while answer == nil do task.wait(0.05) end
+    pcall(function() gui:Destroy() end)
+    return answer
+end)
+
+-- ---------------------------------------------------------------------------
 -- NAME
 -- ---------------------------------------------------------------------------
 -- Change this one string and the window title, the floating pill, the settings
@@ -28,7 +338,7 @@
 
 local BRAND    = "MERIDIAN"
 
-local VERSION  = "3.0.0"
+local VERSION  = "3.2.0"
 local SETTINGS = "meridian_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
@@ -1100,6 +1410,51 @@ local function buildApp()
             saveSettings()
         end,
     })
+
+    -- What FlowAuth says about the key this session is running on. These come
+    -- from a signed server answer, so reading them here is safe; a caller
+    -- writing getgenv().LRM_KeyTier gets a copy nobody reads.
+    setTab:Section({ Title = "Licence" })
+
+    local function humanise(seconds)
+        if type(seconds) ~= "number" then return "desconhecido" end
+        if seconds == math.huge or seconds > 315360000 then return "lifetime" end
+        if seconds <= 0 then return "expirada" end
+        local d = math.floor(seconds / 86400)
+        local h = math.floor((seconds % 86400) / 3600)
+        local m = math.floor((seconds % 3600) / 60)
+        if d > 0 then return d .. "d " .. h .. "h" end
+        if h > 0 then return h .. "h " .. m .. "m" end
+        return m .. "m"
+    end
+
+    setTab:Paragraph({
+        Title = "FlowAuth",
+        Desc = "Tier: " .. tostring(LRM_KeyTier or "?")
+            .. "   |   Expira em: " .. humanise(LRM_SecondsLeft)
+            .. "   |   Execucoes: " .. tostring(LRM_TotalExecutions or "?")
+            .. "\nNota da key: " .. tostring(LRM_UserNote or "?"),
+    })
+
+    setTab:Button({
+        Title = "Copiar info da key", Icon = "copy",
+        Callback = function()
+            local text = table.concat({
+                "script: " .. tostring(LRM_ScriptName or BRAND),
+                "version: " .. tostring(LRM_ScriptVersion or VERSION),
+                "tier: " .. tostring(LRM_KeyTier or "?"),
+                "premium: " .. tostring(LRM_IsUserPremium),
+                "expira em: " .. humanise(LRM_SecondsLeft),
+                "execucoes: " .. tostring(LRM_TotalExecutions or "?"),
+                "discord: " .. tostring(LRM_LinkedDiscordID or "?"),
+                "nota: " .. tostring(LRM_UserNote or "?"),
+            }, "\n")
+            if type(setclipboard) == "function" then pcall(setclipboard, text) end
+            notify("Copiado", "Info da key no clipboard", "check", 3)
+        end,
+    })
+
+    setTab:Section({ Title = "Session" })
 
     setTab:Button({
         Title = "Clean everything", Icon = "trash-2",
