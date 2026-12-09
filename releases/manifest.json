@@ -4,14 +4,14 @@
     "note": "FlowAuth owns authentication. gate.lua asks for the key and hands it to the FlowAuth loader; meridian.lua is what FlowAuth delivers once the key passes.",
     "modules": {
         "gate": {
-            "version": "1.0.0",
-            "path": "releases/gate/v1.0.0/gate.lua",
-            "bytes": 9545,
-            "sha256": "e9293a993798badcb878b4a575767d8b616d0e922ab2212c86d2f4ef7af9f58d",
+            "version": "1.0.1",
+            "path": "releases/gate/v1.0.1/gate.lua",
+            "bytes": 9781,
+            "sha256": "e6fc5f37033d521d5caad9a74a88e6e297dc4d6fe9b4c373ec325395eec5a6ae",
             "note": "this is the file you hand out"
         },
         "gate_source": {
-            "version": "1.0.0",
+            "version": "1.0.1",
             "path": "src/gate.lua",
             "note": "unobfuscated gate"
         },

@@ -28,7 +28,7 @@ gate.lua  ──asks for key──►  FlowAuth loader  ──checks server side
 ## Load
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/gate/v1.0.0/gate.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/gate/v1.0.1/gate.lua"))()
 ```
 
 The panel saves the key to `meridian_key.txt` and tries it once on the next

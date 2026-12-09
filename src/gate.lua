@@ -410,6 +410,7 @@ function Gate.submit()
     end
 
     Gate.spin(true)
+    Gate.failure = nil
     Gate.say("Baixando o loader...", Color3.fromRGB(122, 128, 145))
 
     -- The loader blocks for seconds while it pulls the runtime, so it runs in
@@ -417,8 +418,7 @@ function Gate.submit()
     task.spawn(function()
         local chunk, why = fetchLoader()
         if not chunk then
-            Gate.spin(false)
-            Gate.say(why, DANGER)
+            Gate.failure = why
             return
         end
 
@@ -426,28 +426,50 @@ function Gate.submit()
 
         -- The key goes in as the loader's vararg. FlowAuth reads it as
         -- `credential` and hands it to the runtime, which decides.
+        --
+        -- Do not assume this ever returns. On success the runtime goes on to
+        -- run the payload, so the call can stay open for the whole session.
+        -- The main thread watches for _G.__mrd instead of waiting on this.
         local ok, result = pcall(chunk, key)
-
-        if ok then
-            writeKey(key)
-            Gate.say("Key aceita. Abrindo o " .. BRAND .. "...", OKCOL)
-            task.wait(0.35)
-            if Gate.spinConn then pcall(function() Gate.spinConn:Disconnect() end) end
-            Gate.spinConn = nil
-            if Gate.gui then pcall(function() Gate.gui:Destroy() end) end
-            Gate.gui = nil
-            log("gate passed")
-            return
+        if not ok then
+            -- Everything the runtime raises lands here: expired key, HWID
+            -- lock, wrong project, a banned user, a failed download.
+            local text = tostring(result)
+            text = text:gsub("^.-:%d+:%s*", "")
+            if #text > 150 then text = text:sub(1, 150) .. "..." end
+            Gate.failure = "Key recusada: " .. text
         end
+        -- Returning with ok == true proves nothing: see the poll below.
+    end)
 
-        -- Everything the runtime raises lands here: expired key, HWID lock,
-        -- wrong project, a banned user, or a failed download.
+    task.spawn(function()
+        local deadline = os.clock() + 45
+        while os.clock() < deadline do
+            if Gate.failure then
+                Gate.spin(false)
+                Gate.say(Gate.failure, DANGER)
+                Gate.shake()
+                return
+            end
+            -- MERIDIAN publishes its handle right after its window is built,
+            -- which is the only reliable "it actually ran" signal we have.
+            if type(_G.__mrd) == "table" and type(_G.__mrd.stop) == "function" then
+                writeKey(key)
+                Gate.say("Key aceita. Abrindo o " .. BRAND .. "...", OKCOL)
+                task.wait(0.3)
+                if Gate.spinConn then pcall(function() Gate.spinConn:Disconnect() end) end
+                Gate.spinConn = nil
+                if Gate.gui then pcall(function() Gate.gui:Destroy() end) end
+                Gate.gui = nil
+                log("gate passed")
+                return
+            end
+            task.wait(0.15)
+        end
+        -- No error and no handle: FlowAuth answered neither way. Put the panel
+        -- back instead of leaving a spinner that never ends.
         Gate.spin(false)
-        local text = tostring(result)
-        text = text:gsub("^.-:%d+:%s*", "")
-        if #text > 150 then text = text:sub(1, 150) .. "..." end
-        Gate.say("Key recusada: " .. text, DANGER)
-        Gate.shake()
+        Gate.say("FlowAuth nao respondeu em 45s. Tenta de novo.", DANGER)
     end)
 end
 
