@@ -10,7 +10,7 @@ it over WindUI.
 ## Load
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/meridian/v3.0.0/meridian.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/meridian/v3.0.1/meridian.lua"))()
 ```
 
 A key window opens first. Paste a key from `keys.txt` and the menu follows. The
@@ -83,7 +83,7 @@ releases/manifest.json                     version, size, sha256
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\pack.ps1 `
-    -In src\meridian.lua -Out releases\meridian\v3.0.0\meridian.lua
+    -In src\meridian.lua -Out releases\meridian\v3.0.1\meridian.lua
 ```
 
 Four stages: string literals XOR-encrypted with a per-build key and comments

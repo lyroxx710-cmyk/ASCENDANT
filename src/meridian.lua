@@ -1,5 +1,5 @@
 -- MERIDIAN -- a glass-adjacent cheat menu for any Roblox place
--- v3.0.0
+-- v3.0.1
 --
 -- Chrome by Rayfield (Sirius Software). Rayfield ships a key system with the
 -- window, the get-key button, attempt limiting and a saved key on disk, which
@@ -22,7 +22,7 @@
 -- One string. Window title, loading screen, key window and console follow.
 
 local BRAND    = "MERIDIAN"
-local VERSION  = "3.0.0"
+local VERSION  = "3.0.1"
 local SETTINGS = "meridian_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
