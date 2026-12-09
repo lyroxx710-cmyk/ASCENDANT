@@ -5,7 +5,13 @@
                                       "version":  "2.1.1",
                                       "path":  "releases/universal/v2.1.1/universal.lua",
                                       "bytes":  16493,
-                                      "sha256":  "da488180381f6c75c69583bc00f2aa0cc8fe05a32efdfce4553be7664677af02"
+                                      "sha256":  "da488180381f6c75c69583bc00f2aa0cc8fe05a32efdfce4553be7664677af02",
+                                      "alt":  {
+                                                  "note":  "same source, WeAreDevs VM",
+                                                  "path":  "releases/universal/v2.1.1-wearedevs/universal.lua",
+                                                  "bytes":  231912,
+                                                  "sha256":  "d24f258ef83ad6698d9d44fb7f268de68f02c06d6dd0b17efa28f7ecb5e069c6"
+                                              }
                                   }
                 }
 }
