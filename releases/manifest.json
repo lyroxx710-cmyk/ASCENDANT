@@ -1,25 +1,31 @@
 {
     "ui": "ui/windui.lua",
     "source": "src/meridian.lua",
-    "note": "no key system in the script. FlowAuth gates delivery instead.",
+    "note": "FlowAuth owns authentication. gate.lua asks for the key and hands it to the FlowAuth loader; meridian.lua is what FlowAuth delivers once the key passes.",
     "modules": {
+        "gate": {
+            "version": "1.0.0",
+            "path": "releases/gate/v1.0.0/gate.lua",
+            "bytes": 9545,
+            "sha256": "e9293a993798badcb878b4a575767d8b616d0e922ab2212c86d2f4ef7af9f58d",
+            "note": "this is the file you hand out"
+        },
+        "gate_source": {
+            "version": "1.0.0",
+            "path": "src/gate.lua",
+            "note": "unobfuscated gate"
+        },
         "meridian": {
             "version": "3.1.0",
             "path": "releases/meridian/v3.1.0/meridian.lua",
             "bytes": 16385,
             "sha256": "b172e2b76e060de613ba5ba5a68bc8f2c9819324fd159804e340ab09aa61595c",
-            "key_system": false
+            "note": "reference build. FlowAuth delivers the protected copy, not this URL"
         },
         "meridian_source": {
-            "version": "3.1.0",
+            "version": "3.0.0",
             "path": "src/meridian.lua",
-            "note": "unobfuscated. this is the file that goes into FlowAuth"
-        },
-        "legacy": {
-            "note": "previous name, still served, no key gate",
-            "path": "releases/universal/v2.1.1-wearedevs/universal.lua",
-            "bytes": 231912,
-            "sha256": "d24f258ef83ad6698d9d44fb7f268de68f02c06d6dd0b17efa28f7ecb5e069c6"
+            "note": "upload this to FlowAuth"
         }
     }
 }
