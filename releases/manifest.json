@@ -1,17 +1,25 @@
 {
-    "ui":  "ui/windui.lua",
-    "modules":  {
-                    "meridian":  {
-                                     "version":  "2.2.0",
-                                     "path":  "releases/meridian/v2.2.0/meridian.lua",
-                                     "bytes":  16492,
-                                     "sha256":  "d1a6bed2b293e5cabebf2e2a286d60c4c879fb8036b658f20ba0c4ccb0b98c01"
-                                 },
-                    "legacy":  {
-                                   "note":  "previous name, still served",
-                                   "path":  "releases/universal/v2.1.1-wearedevs/universal.lua",
-                                   "bytes":  231912,
-                                   "sha256":  "d24f258ef83ad6698d9d44fb7f268de68f02c06d6dd0b17efa28f7ecb5e069c6"
-                               }
-                }
+    "ui": "ui/rayfield.lua",
+    "keys": "keys.txt",
+    "source": "src/meridian.lua",
+    "modules": {
+        "meridian": {
+            "version": "3.0.0",
+            "path": "releases/meridian/v3.0.0/meridian.lua",
+            "bytes": 16008,
+            "sha256": "a0594404db9a42deaa3e419658e316087a392d83b230b982225b2134ec1f9da4",
+            "key_system": true
+        },
+        "meridian_source": {
+            "version": "3.0.0",
+            "path": "src/meridian.lua",
+            "note": "unobfuscated, for FlowAuth or WeAreDevs"
+        },
+        "legacy": {
+            "note": "previous name, still served, no key gate",
+            "path": "releases/universal/v2.1.1-wearedevs/universal.lua",
+            "bytes": 231912,
+            "sha256": "d24f258ef83ad6698d9d44fb7f268de68f02c06d6dd0b17efa28f7ecb5e069c6"
+        }
+    }
 }

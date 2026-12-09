@@ -1,0 +1,10 @@
+# MERIDIAN keys -- one per line.
+# Lines starting with # are ignored. Whitespace is stripped, so spaces do not matter.
+# Add a line, commit, and that key works on the next run. Delete a line to revoke.
+# Anything under 4 or over 128 characters is dropped by the script, not accepted.
+
+MERIDIAN-J8N6-UMVL-Q27L
+MERIDIAN-FC9F-ZQGM-YSHE
+MERIDIAN-HW38-CWZF-BEDV
+MERIDIAN-HUMB-4RXX-WFJZ
+MERIDIAN-49EJ-AH4B-L2HK

@@ -146,8 +146,10 @@ $raw = $raw.TrimStart([char]0xFEFF)
 $result = Convert-LuaSource -src $raw -key $Key -keepComments ([bool]$KeepComments)
 
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
+# No build stamp in the output. A line reading "key 160" next to the payload is
+# the one hint a reader needs to undo the string encryption with two lines of
+# Lua, and it costs nothing to leave out.
 $prelude = @"
--- built $stamp | key $Key
 __Q=$Key
 function __z(x)local t={}for i=1,#x do t[i]=string.char(bit32.bxor(string.byte(x,i),__Q))end return table.concat(t)end
 "@

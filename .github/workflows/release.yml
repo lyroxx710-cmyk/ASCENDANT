@@ -13,35 +13,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # One module in this repo now: the universal menu. A tag like v2.1.0
-      # builds src/universal.lua into releases/universal/v2.1.0/universal.lua
-      # and rewrites the single manifest entry.
-      - name: obfuscate
+      # One module in this repo: MERIDIAN. A tag like v3.0.0 packs
+      # src/meridian.lua into releases/meridian/v3.0.0/meridian.lua.
+      #
+      # pack.ps1 is used, not obfuscate.ps1 -Wrap: the wrap stage turns every
+      # byte into a four-character decimal escape, so the build ships four times
+      # the size of the source. pack.ps1 deflates, XORs and base64s instead,
+      # which lands smaller than the source.
+      - name: pack
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if (-not (Test-Path "src/universal.lua")) { throw "src/universal.lua is missing" }
-          $dir = "releases/universal/$tag"
+          if (-not (Test-Path "src/meridian.lua")) { throw "src/meridian.lua is missing" }
+          $dir = "releases/meridian/$tag"
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
-          ./tools/obfuscate.ps1 -In src/universal.lua -Out "$dir/universal.lua" -Wrap
+          ./tools/pack.ps1 -In src/meridian.lua -Out "$dir/meridian.lua"
 
       - name: manifest
         shell: pwsh
         run: |
           $tag  = "${{ github.ref_name }}"
-          $file = "releases/universal/$tag/universal.lua"
+          $file = "releases/meridian/$tag/meridian.lua"
           if (-not (Test-Path $file)) { throw "build output missing: $file" }
 
           $entry = [ordered]@{
-            version = $tag.TrimStart('v')
-            path    = $file
-            bytes   = ([IO.File]::ReadAllBytes($file)).Length
-            sha256  = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            version     = $tag.TrimStart('v')
+            path        = $file
+            bytes       = ([IO.File]::ReadAllBytes($file)).Length
+            sha256      = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            key_system  = $true
           }
 
           $man = [ordered]@{
-            ui      = "ui/windui.lua"
-            modules = [ordered]@{ universal = $entry }
+            ui      = "ui/rayfield.lua"
+            keys    = "keys.txt"
+            source  = "src/meridian.lua"
+            modules = [ordered]@{ meridian = $entry }
           }
 
           $json = $man | ConvertTo-Json -Depth 6
@@ -59,4 +66,4 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            releases/universal/${{ github.ref_name }}/universal.lua
+            releases/meridian/${{ github.ref_name }}/meridian.lua
