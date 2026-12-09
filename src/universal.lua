@@ -1,4 +1,4 @@
--- ETHERIUM // UNIVERSAL
+-- UNIVERSAL -- a glass cheat menu for any Roblox place
 -- v2.1.0
 --
 -- One script, any place. No game pin, no config file, no engine.
@@ -16,8 +16,16 @@
 --   Hitbox resize is client-side geometry. Your raycasts hit the bigger part;
 --     the server accepts it only if it trusts your hit report.
 
+-- ---------------------------------------------------------------------------
+-- NAME
+-- ---------------------------------------------------------------------------
+-- Change this one string and the window title, the floating pill, the settings
+-- folder and every console line follow. Nothing else in the file hardcodes it.
+
+local BRAND    = "UNIVERSAL"
+
 local VERSION  = "2.1.0"
-local SETTINGS = "etherium_uni.txt"
+local SETTINGS = "universal_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
 
@@ -47,7 +55,7 @@ end
 
 local function log(fmt, ...)
     local ok, msg = pcall(string.format, fmt, ...)
-    print("[ETHERIUM] " .. (ok and msg or tostring(fmt)))
+    print("[" .. BRAND .. "] " .. (ok and msg or tostring(fmt)))
 end
 
 -- Drawing is a plain global. rawget(_G, "Drawing") is wrong: _G is the shared
@@ -277,7 +285,7 @@ local function updateChams(c)
     if not hl then
         local ok, made = pcall(function()
             local h = Instance.new("Highlight")
-            h.Name = "EtheriumChams"
+            h.Name = "UniversalChams"
             h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             h.FillTransparency = 0.6
             h.OutlineTransparency = 0
@@ -730,24 +738,24 @@ local function bootUI()
         if type(got) == "string" and #got > 50000 then body = got break end
     end
     if not body then
-        warn("[ETHERIUM] WindUI download failed on both paths")
+        warn("[" .. BRAND .. "] WindUI download failed on both paths")
         return nil
     end
 
     local fn, cerr = loadstring(body, "windui")
     if type(fn) ~= "function" then
-        warn("[ETHERIUM] WindUI did not compile: " .. tostring(cerr))
+        warn("[" .. BRAND .. "] WindUI did not compile: " .. tostring(cerr))
         return nil
     end
 
     local ok, res = pcall(fn)
     if not ok then
-        warn("[ETHERIUM] WindUI errored while running: " .. tostring(res))
+        warn("[" .. BRAND .. "] WindUI errored while running: " .. tostring(res))
         return nil
     end
 
     if type(res) ~= "table" or type(res.CreateWindow) ~= "function" then
-        warn("[ETHERIUM] WindUI returned " .. type(res) .. " with no CreateWindow")
+        warn("[" .. BRAND .. "] WindUI returned " .. type(res) .. " with no CreateWindow")
         return nil
     end
 
@@ -782,9 +790,9 @@ local function buildApp()
     -- the next launch, so the first attempt is guarded and falls back to Dark.
     local okBuild, built = pcall(function()
         return WindUI:CreateWindow({
-            Title = "ETHERIUM",
+            Title = BRAND,
             Author = "universal  |  v" .. VERSION,
-            Folder = "Etherium",
+            Folder = BRAND,
             Icon = "zap",
             Size = UDim2.fromOffset(820, 580),
             Theme = Cfg.theme,
@@ -792,7 +800,7 @@ local function buildApp()
             HideSearchBar = false,
             Topbar = { Height = 44, ButtonsType = "Mac" },
             OpenButton = {
-                Title = "ETHERIUM",
+                Title = BRAND,
                 Enabled = true,
                 Draggable = true,
                 CornerRadius = UDim.new(1, 0),
@@ -802,13 +810,13 @@ local function buildApp()
     end)
 
     if not okBuild or not built then
-        warn("[ETHERIUM] theme " .. tostring(Cfg.theme) .. " refused, retrying on Dark")
+        warn("[" .. BRAND .. "] theme " .. tostring(Cfg.theme) .. " refused, retrying on Dark")
         Cfg.theme = "Dark"
         saveSettings()
         Window = WindUI:CreateWindow({
-            Title = "ETHERIUM",
+            Title = BRAND,
             Author = "universal  |  v" .. VERSION,
-            Folder = "Etherium",
+            Folder = BRAND,
             Icon = "zap",
             Size = UDim2.fromOffset(820, 580),
             Theme = "Dark",
@@ -816,7 +824,7 @@ local function buildApp()
             HideSearchBar = false,
             Topbar = { Height = 44, ButtonsType = "Mac" },
             OpenButton = {
-                Title = "ETHERIUM",
+                Title = BRAND,
                 Enabled = true,
                 Draggable = true,
                 CornerRadius = UDim.new(1, 0),
@@ -1127,7 +1135,7 @@ local function frame()
     if Esp.on and DrawingAPI then
         local ok, err = pcall(updateEsp)
         if not ok then
-            warn("[ETHERIUM] esp stopped: " .. tostring(err))
+            warn("[" .. BRAND .. "] esp stopped: " .. tostring(err))
             Esp.on = false
         end
     end
@@ -1186,6 +1194,6 @@ _G.__ETHERIUM_UNI = {
     ui = WindUI,
 }
 
-notify("Ready", #Players:GetPlayers() .. " players online. Use the ETHERIUM pill to open.",
+notify("Ready", #Players:GetPlayers() .. " players online. Use the " .. BRAND .. " pill to open.",
        "check", 5)
 log("ready - " .. VERSION)

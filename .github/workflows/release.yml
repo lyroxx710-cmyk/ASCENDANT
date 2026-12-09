@@ -13,63 +13,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The module this tag builds. ETHERIUM is the RIVALS module; the repo
-      # also ships EB and recon, which are released by hand and must survive
-      # every run of this workflow untouched.
+      # One module in this repo now: the universal menu. A tag like v2.1.0
+      # builds src/universal.lua into releases/universal/v2.1.0/universal.lua
+      # and rewrites the single manifest entry.
       - name: obfuscate
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if (-not (Test-Path "src/ETHERIUM.lua")) { throw "src/ETHERIUM.lua is missing" }
-          New-Item -ItemType Directory -Path "releases/$tag" -Force | Out-Null
-          ./tools/obfuscate.ps1 -In src/ETHERIUM.lua -Out "releases/$tag/ETHERIUM.lua" -Wrap
+          if (-not (Test-Path "src/universal.lua")) { throw "src/universal.lua is missing" }
+          $dir = "releases/universal/$tag"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          ./tools/obfuscate.ps1 -In src/universal.lua -Out "$dir/universal.lua" -Wrap
 
-      - name: latest pointer
-        shell: pwsh
-        run: |
-          $tag  = "${{ github.ref_name }}"
-          $file = "releases/$tag/ETHERIUM.lua"
-          if (-not (Test-Path $file)) { throw "build output missing: $file" }
-          New-Item -ItemType Directory -Path "releases/latest" -Force | Out-Null
-          Copy-Item $file "releases/latest/ETHERIUM.lua" -Force
-
-      # The old step wrote a flat object and wiped ui, eb and recon off the
-      # manifest on every release. This one reads what is there, replaces the
-      # rivals entry alone, and writes the whole structure back.
       - name: manifest
         shell: pwsh
         run: |
           $tag  = "${{ github.ref_name }}"
-          $file = "releases/$tag/ETHERIUM.lua"
+          $file = "releases/universal/$tag/universal.lua"
           if (-not (Test-Path $file)) { throw "build output missing: $file" }
 
-          $bytes = [IO.File]::ReadAllBytes($file).Length
-          $sha   = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
-
-          $path = "releases/manifest.json"
-          if (Test-Path $path) {
-            $man = Get-Content $path -Raw | ConvertFrom-Json
-          } else {
-            $man = [pscustomobject]@{ ui = "ui/cascade.lua"; modules = [pscustomobject]@{} }
-          }
-          if (-not $man.PSObject.Properties['ui'])      { $man | Add-Member ui "ui/cascade.lua" }
-          if (-not $man.PSObject.Properties['modules']) { $man | Add-Member modules ([pscustomobject]@{}) }
-
-          $entry = [pscustomobject]@{
+          $entry = [ordered]@{
             version = $tag.TrimStart('v')
             path    = $file
-            bytes   = $bytes
-            sha256  = $sha
+            bytes   = ([IO.File]::ReadAllBytes($file)).Length
+            sha256  = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
           }
-          if ($man.modules.PSObject.Properties['rivals']) {
-            $man.modules.rivals = $entry
-          } else {
-            $man.modules | Add-Member rivals $entry
+
+          $man = [ordered]@{
+            ui      = "ui/windui.lua"
+            modules = [ordered]@{ universal = $entry }
           }
 
           $json = $man | ConvertTo-Json -Depth 6
-          [IO.File]::WriteAllText($path, $json)
-          Get-Content $path
+          [IO.File]::WriteAllText("releases/manifest.json", $json)
+          Get-Content "releases/manifest.json"
 
       - name: commit
         run: |
@@ -82,4 +59,4 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            releases/${{ github.ref_name }}/ETHERIUM.lua
+            releases/universal/${{ github.ref_name }}/universal.lua

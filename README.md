@@ -1,73 +1,68 @@
-# ETHERIUM
+# UNIVERSAL
 
-Cosmetics window for Roblox shooters. First module: RIVALS.
+A glass cheat menu for any Roblox place. One file, no game pin, no config.
 
-Writes `rivals_config.lua`, stages picks, and runs the game's changer engine
-with a CRC pin. Client-side only — nobody else sees the result.
+Built on [WindUI](https://github.com/Footagesus/WindUI), vendored at
+`ui/windui.lua` so the script never depends on GitHub at runtime.
 
-The interface is [Cascade](https://github.com/cascadeui/Cascade) by biggaboy212
-(Luau, MIT), vendored at `ui/cascade.lua` so this repo never reaches into
-somebody else's tree at run time. Cascade is built on macOS Sequoia: traffic-light
-window controls, a translucent sidebar, native switches, pull-down menus and
-SF Symbol iconography.
+## Load
 
-The skin browser is ours, registered as a Cascade component — so it inherits the
-live theme, the accent colour and the corner language instead of carrying a
-palette of its own.
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/universal/v2.1.0/universal.lua"))()
+```
+
+The floating pill opens and closes the window. It is draggable.
+
+## What it does
+
+**Visuals** — ESP box tinted by team, fill, health bar, health text, name,
+distance, held tool, tracer, skeleton from every Motor6D joint, chams through
+walls, visible-only raycast, range up to 3000, team check.
+
+**Aim** — camera lock with configurable smoothing, FOV ring, target part,
+velocity prediction, line of sight, team check, six hold keys.
+
+**Hitbox** — resizes the target's part on your client. Appearance is Visible
+(neon red, transparent 0.35), Invisible, or Original. Restores size, colour,
+material, transparency and collision on demand.
+
+## What is honest about it
+
+- ESP, skeleton, chams and the FOV ring are client-side. They always work.
+- Aim moves your own camera. Whether the shot lands is the game's call.
+- Hitbox resize is client-side geometry. Your raycasts hit the bigger part; the
+  server accepts it only if it trusts your hit report. Places that re-validate
+  will ignore it.
+
+## Renaming
+
+The name lives in one place. `src/universal.lua`, near the top:
+
+```lua
+local BRAND = "UNIVERSAL"
+```
+
+Change that string and the window title, the floating pill, the settings folder
+and every console line follow.
 
 ## Layout
 
 ```
-src/ETHERIUM.lua               clean source
-ui/cascade.lua                 vendored Cascade v1.4.0, single-file build (MIT)
-engine/main.lua                the changer engine, CRC pinned to 6432b2f1
-tools/obfuscate.ps1            build: string encryption, comment strip, whole-file wrap
-releases/manifest.json         version, size, sha256
-releases/v<x.y.z>/             generated, never edit by hand
+src/universal.lua                          source
+ui/windui.lua                              vendored WindUI (274 KB)
+tools/obfuscate.ps1                        build: string encryption, comment strip, whole-file wrap
+releases/universal/v<x.y.z>/universal.lua  generated, never edit by hand
+releases/manifest.json                     version, size, sha256
 ```
 
 ## Build
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\obfuscate.ps1 `
-    -In src\ETHERIUM.lua -Out releases\v4.0.0\ETHERIUM.lua -Wrap
+    -In src\universal.lua -Out releases\universal\v2.1.0\universal.lua -Wrap
 ```
 
-Three stages. Strings are XOR-encrypted with a per-build key. Comments go.
-Then the whole file is cut into 8 KiB chunks, each byte reversed inside its
+Three stages: strings XOR-encrypted with a per-build key, comments stripped,
+then the whole file cut into 8 KiB chunks with each byte reversed inside its
 chunk and XORed with `(key + position * 7) mod 256`, written as decimal escapes.
-No identifier, keyword or string survives in the shipped file — it is a byte
-blob and a decoder. A build-time checksum refuses to run if any byte is edited.
-
-## Load
-
-```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/releases/latest/ETHERIUM.lua"))()
-```
-
-Right shift shows and hides the window. Everything on disk:
-
-```
-rivals_config.lua              the engine's config, untouched format
-rivals_config.backup.lua       previous save
-etherium_settings.txt          theme, accent, toggles
-etherium_history.txt           last 10 configs
-etherium_crash.txt             which engine step died, if one did
-etherium_img/                  downloaded skin thumbnails
-```
-
-## Config format
-
-Fixed by the engine, not by this window:
-
-```
-Weapon=Skin                   equip a skin
-Weapon | Owned > Target       render one skin as another
-[Skybox]                      one section per extra
-Preset=galaxy
-```
-
-## Credits
-
-- [Cascade](https://github.com/cascadeui/Cascade) — biggaboy212, MIT
-- RIVALS skin catalog data — martinikaws.github.io/rivals-skins
+A build-time checksum refuses to run if any byte is edited.
