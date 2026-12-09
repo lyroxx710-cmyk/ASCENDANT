@@ -1,5 +1,5 @@
 -- MERIDIAN -- a glass-adjacent cheat menu for any Roblox place
--- v3.0.1
+-- v3.0.2
 --
 -- Chrome by Rayfield (Sirius Software). Rayfield ships a key system with the
 -- window, the get-key button, attempt limiting and a saved key on disk, which
@@ -22,7 +22,7 @@
 -- One string. Window title, loading screen, key window and console follow.
 
 local BRAND    = "MERIDIAN"
-local VERSION  = "3.0.1"
+local VERSION  = "3.0.2"
 local SETTINGS = "meridian_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
@@ -49,12 +49,17 @@ local Workspace  = game:GetService("Workspace")
 local LocalPlayer = Players.LocalPlayer
 local Camera      = Workspace.CurrentCamera
 
+-- Re-execute guard. The handle carries stop() and nothing else: exposing the
+-- feature tables here would hand anyone at the executor a live index of every
+-- field name in the script without unpacking it. The token guards against an
+-- older copy's stop() clearing a newer copy's handle.
 local TOKEN = {}
-_G.__MERIDIAN_TOKEN = TOKEN
 
-if type(_G.__MERIDIAN) == "table" and type(_G.__MERIDIAN.stop) == "function" then
-    pcall(_G.__MERIDIAN.stop)
+if type(_G.__mrd) == "table" and type(_G.__mrd.stop) == "function" then
+    pcall(_G.__mrd.stop)
 end
+
+_G.__mrdToken = TOKEN
 
 local function log(fmt, ...)
     local ok, msg = pcall(string.format, fmt, ...)
@@ -1153,7 +1158,7 @@ local function buildApp()
     setTab:CreateButton({
         Name = "Unload",
         Callback = function()
-            if type(_G.__MERIDIAN) == "table" then _G.__MERIDIAN.stop() end
+            if type(_G.__mrd) == "table" then _G.__mrd.stop() end
         end,
     })
 
@@ -1220,7 +1225,10 @@ bind(RunService, "RenderStepped", frame)
 bind(RunService, "Stepped", tick)
 
 local function stop()
-    if _G.__MERIDIAN_TOKEN == TOKEN then _G.__MERIDIAN_TOKEN = nil end
+    if _G.__mrdToken == TOKEN then
+        _G.__mrdToken = nil
+        _G.__mrd = nil
+    end
     for _, conn in ipairs(connections) do pcall(function() conn:Disconnect() end) end
     for _, conn in ipairs(characterConnections) do pcall(function() conn:Disconnect() end) end
     connections, characterConnections = {}, {}
@@ -1239,13 +1247,9 @@ local function stop()
     log("unloaded")
 end
 
-_G.__MERIDIAN = {
+_G.__mrd = {
     stop = stop,
     version = VERSION,
-    esp = Esp,
-    aim = Aim,
-    hitbox = Hitbox,
-    ui = Rayfield,
 }
 
 notify("Ready", #Players:GetPlayers() .. " players online", 5)

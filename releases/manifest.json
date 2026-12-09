@@ -4,14 +4,14 @@
     "source": "src/meridian.lua",
     "modules": {
         "meridian": {
-            "version": "3.0.1",
-            "path": "releases/meridian/v3.0.1/meridian.lua",
-            "bytes": 16045,
-            "sha256": "1bcec847b1180a20d17dd0a7eac37ee335d2605ecbfd9c54b5149ce12768a28f",
+            "version": "3.0.2",
+            "path": "releases/meridian/v3.0.2/meridian.lua",
+            "bytes": 15996,
+            "sha256": "a1173dd942e8d0ed3a990f50670b61e55458b405919e3be08259464d1f57e7e6",
             "key_system": true
         },
         "meridian_source": {
-            "version": "3.0.1",
+            "version": "3.0.2",
             "path": "src/meridian.lua",
             "note": "unobfuscated, for FlowAuth or WeAreDevs"
         },
