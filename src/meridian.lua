@@ -373,8 +373,11 @@ local SETTINGS = "meridian_settings.txt"
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
 
 local UI_URLS = {
-    REPO .. "ui/windui.lua",
+    -- Official WindUI release first: the script must not depend on a repo I
+    -- stop maintaining. The mirror below is only a fallback for the day GitHub
+    -- moves the release asset.
     "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
+    REPO .. "ui/windui.lua",
 }
 
 -- ---------------------------------------------------------------------------
