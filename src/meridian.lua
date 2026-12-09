@@ -1,12 +1,9 @@
 -- MERIDIAN -- a glass cheat menu for any Roblox place
--- v3.3.0
+-- v3.0.0
 --
--- Authentication is FlowAuth, and the key window lives in keysystem.lua: that
--- file asks for the key, then calls this project's loader with it. By the time
--- this file runs the key has already been accepted, so there is no panel here
--- and no flow_init block. One window, one check, one place to change it.
+-- One script, any place. No key system, no game pin, no config file, no engine.
+-- Load it and the window is there.
 --
--- One script, any place. No game pin, no config file, no engine.
 -- Targets a real Roblox client: every datatype is expected to exist.
 --
 -- Chrome by WindUI (Footagesus/WindUI). WindUI draws with frames and
@@ -29,7 +26,7 @@
 
 local BRAND    = "MERIDIAN"
 
-local VERSION  = "3.3.0"
+local VERSION  = "3.0.0"
 local SETTINGS = "meridian_settings.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
@@ -1102,49 +1099,6 @@ local function buildApp()
             Cfg.theme = choice
             pcall(function() WindUI:SetTheme(choice) end)
             saveSettings()
-        end,
-    })
-
-    -- What FlowAuth says about the key this session is running on. These come
-    -- from a signed server answer, so reading them here is safe; a caller
-    -- writing getgenv().LRM_KeyTier gets a copy nobody reads.
-    setTab:Section({ Title = "Licence" })
-
-    local function humanise(seconds)
-        if type(seconds) ~= "number" then return "desconhecido" end
-        if seconds == math.huge or seconds > 315360000 then return "lifetime" end
-        if seconds <= 0 then return "expirada" end
-        local d = math.floor(seconds / 86400)
-        local h = math.floor((seconds % 86400) / 3600)
-        local m = math.floor((seconds % 3600) / 60)
-        if d > 0 then return d .. "d " .. h .. "h" end
-        if h > 0 then return h .. "h " .. m .. "m" end
-        return m .. "m"
-    end
-
-    setTab:Paragraph({
-        Title = "FlowAuth",
-        Desc = "Tier: " .. tostring(LRM_KeyTier or "?")
-            .. "   |   Expira em: " .. humanise(LRM_SecondsLeft)
-            .. "   |   Execucoes: " .. tostring(LRM_TotalExecutions or "?")
-            .. "\nNota da key: " .. tostring(LRM_UserNote or "?"),
-    })
-
-    setTab:Button({
-        Title = "Copiar info da key", Icon = "copy",
-        Callback = function()
-            local text = table.concat({
-                "script: " .. tostring(LRM_ScriptName or BRAND),
-                "version: " .. tostring(LRM_ScriptVersion or VERSION),
-                "tier: " .. tostring(LRM_KeyTier or "?"),
-                "premium: " .. tostring(LRM_IsUserPremium),
-                "expira em: " .. humanise(LRM_SecondsLeft),
-                "execucoes: " .. tostring(LRM_TotalExecutions or "?"),
-                "discord: " .. tostring(LRM_LinkedDiscordID or "?"),
-                "nota: " .. tostring(LRM_UserNote or "?"),
-            }, "\n")
-            if type(setclipboard) == "function" then pcall(setclipboard, text) end
-            notify("Copiado", "Info da key no clipboard", "check", 3)
         end,
     })
 
