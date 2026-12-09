@@ -20,10 +20,10 @@
                                   "sha256":  "71678a01a62e3fe8c476b45a053387bf33c0c0773cc728c3c464b9d1c47dfa63"
                               },
                     "universal":  {
-                                      "version":  "1.0.0",
-                                      "path":  "releases/UNI/v1.0.0/ETHERIUM-UNIVERSAL.lua",
-                                      "bytes":  182175,
-                                      "sha256":  "e6009fc63f9172663e0aecf3315a0a20f2d97a3983e9514615887a7897cd2932"
+                                      "version":  "2.0.0",
+                                      "path":  "releases/UNI/v2.0.0/ETHERIUM-UNIVERSAL.lua",
+                                      "bytes":  169745,
+                                      "sha256":  "cca4d3bd4388998a4e6d0d939b8959e75517cd00e8a02e1c490b39ca629ede66"
                                   }
                 }
 }

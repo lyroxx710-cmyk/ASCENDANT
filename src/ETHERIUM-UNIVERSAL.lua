@@ -1,27 +1,29 @@
 -- ETHERIUM // UNIVERSAL
--- v1.0.0
+-- v2.0.0
 --
 -- One script, any place. No game pin, no config file, no engine.
 -- Targets a real Roblox client: every datatype is expected to exist.
 --
--- Chrome by Cascade (cascadeui/Cascade, MIT), vendored at ui/cascade.lua.
--- UIBlur and Dropshadow are on, so the sidebar is frosted glass over the game.
+-- Chrome by WindUI (Footagesus/WindUI). WindUI draws with frames and
+-- transparency only -- it puts no BlurEffect in Lighting and no model in the
+-- Workspace, so hiding the window leaves nothing behind. That was the bug in
+-- the Cascade build: its acrylic was a real part in the world and it stayed
+-- visible after the GUI was disabled.
 --
 -- What is honest about this module:
 --   ESP, skeleton, chams and the FOV ring are client-side. They always work.
 --   Aim moves your own camera. Whether the shot lands is the game's call.
 --   Hitbox resize is client-side geometry. Your raycasts hit the bigger part;
---     the server accepts it only if it trusts your hit report. Most places do,
---     some re-validate and will ignore it. That is their right, not a bug here.
+--     the server accepts it only if it trusts your hit report.
 
-local VERSION  = "1.0.0"
+local VERSION  = "2.0.0"
 local SETTINGS = "etherium_uni.txt"
 
 local REPO = "https://raw.githubusercontent.com/lyroxx710-cmyk/ASCENDANT/main/"
 
 local UI_URLS = {
-    REPO .. "ui/cascade.lua",
-    "https://github.com/cascadeui/Cascade/releases/download/v1.4.0/dist.luau",
+    REPO .. "ui/windui.lua",
+    "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
 }
 
 -- ---------------------------------------------------------------------------
@@ -60,7 +62,7 @@ end
 -- settings
 -- ---------------------------------------------------------------------------
 
-local Cfg = { theme = "Dark", accent = "Blue", hotkey = true }
+local Cfg = { theme = "Dark" }
 
 local function loadSettings()
     if type(isfile) ~= "function" or not isfile(SETTINGS) then return end
@@ -68,17 +70,11 @@ local function loadSettings()
     if not ok or type(body) ~= "string" then return end
     local th = body:match("theme%s*=%s*([^\r\n]+)")
     if th and th:match("%S") then Cfg.theme = th:match("^%s*(.-)%s*$") end
-    local ac = body:match("accent%s*=%s*([^\r\n]+)")
-    if ac and ac:match("%S") then Cfg.accent = ac:match("^%s*(.-)%s*$") end
-    Cfg.hotkey = body:match("hotkey%s*=%s*0") ~= "0"
 end
 
 local function saveSettings()
     if type(writefile) ~= "function" then return end
-    pcall(writefile, SETTINGS, string.format("theme=%s\naccent=%s\nhotkey=%d\n",
-        tostring(Cfg.theme):gsub("[\r\n]", " "),
-        tostring(Cfg.accent):gsub("[\r\n]", " "),
-        Cfg.hotkey and 1 or 0))
+    pcall(writefile, SETTINGS, "theme=" .. tostring(Cfg.theme):gsub("[\r\n]", " ") .. "\n")
 end
 
 pcall(loadSettings)
@@ -153,7 +149,6 @@ local function candidates(teamCheck)
     return out
 end
 
--- Returns screen position and whether it is inside the viewport.
 local function project(pos)
     local ok, sp, visible = pcall(function()
         return Camera:WorldToViewportPoint(pos)
@@ -189,9 +184,13 @@ end
 -- ---------------------------------------------------------------------------
 -- drawing pool
 -- ---------------------------------------------------------------------------
+-- A set holds one Drawing per key, plus a "bones" key that holds an ARRAY of
+-- Drawings. That array is the reason the old build leaked: iterating the set
+-- called :Remove() on a table, pcall swallowed the error, and the skeleton
+-- lines stayed on screen forever. Both helpers below handle it by name.
 
-local DRAW  = {}   -- [player] = { key = Drawing }
-local CHAMS = {}   -- [player] = Highlight
+local DRAW  = {}
+local CHAMS = {}
 
 local function newDrawing(kind, props)
     if not DrawingAPI then return nil end
@@ -221,8 +220,12 @@ local function ensure(plr, key, kind, props)
 end
 
 local function hideSet(set)
-    for _, d in pairs(set) do
-        if d then pcall(function() d.Visible = false end) end
+    for key, d in pairs(set) do
+        if key == "bones" then
+            for _, line in ipairs(d) do pcall(function() line.Visible = false end) end
+        elseif type(d) == "table" then
+            pcall(function() d.Visible = false end)
+        end
     end
 end
 
@@ -237,8 +240,13 @@ end
 local function dropPlayer(plr)
     local set = DRAW[plr]
     if set then
-        for _, d in pairs(set) do
-            if d then
+        for key, d in pairs(set) do
+            if key == "bones" then
+                for _, line in ipairs(d) do
+                    pcall(function() line.Visible = false end)
+                    pcall(function() line:Remove() end)
+                end
+            elseif type(d) == "table" then
                 pcall(function() d.Visible = false end)
                 pcall(function() d:Remove() end)
             end
@@ -270,7 +278,7 @@ local function updateChams(c)
             local h = Instance.new("Highlight")
             h.Name = "EtheriumChams"
             h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-            h.FillTransparency = 0.55
+            h.FillTransparency = 0.6
             h.OutlineTransparency = 0
             h.Parent = c.char
             return h
@@ -310,7 +318,7 @@ local function drawSkeleton(c, set)
                 line = newDrawing("Line", {
                     Thickness = 1,
                     Color = Color3.fromRGB(255, 255, 255),
-                    Transparency = 0.25,
+                    Transparency = 0.3,
                 })
                 bones[n] = line
             end
@@ -627,12 +635,12 @@ end
 -- hitbox
 -- ---------------------------------------------------------------------------
 
-local HITBOX = {}   -- [part] = { size, transparency, collide }
+local HITBOX = {}
 
 local function restoreHitboxes()
-    -- No "if part.Parent" guard: a part that lost its parent is exactly the case
-    -- that needs restoring, and writing to a destroyed instance is not an error
-    -- in Roblox anyway. pcall covers the rest.
+    -- No "if part.Parent" guard: a part that lost its parent is exactly the
+    -- case that needs restoring, and writing to a destroyed instance is not an
+    -- error in Roblox anyway. pcall covers the rest.
     for part, saved in pairs(HITBOX) do
         pcall(function()
             part.Size = saved.size
@@ -674,10 +682,10 @@ local function applyHitboxes()
 end
 
 -- ---------------------------------------------------------------------------
--- Cascade
+-- WindUI
 -- ---------------------------------------------------------------------------
 
-local cascade
+local WindUI
 
 local function fetch(url)
     if type(httpget) == "function" then
@@ -696,337 +704,340 @@ local function bootUI()
         if type(got) == "string" and #got > 50000 then body = got break end
     end
     if not body then
-        warn("[ETHERIUM] Cascade download failed on both paths")
+        warn("[ETHERIUM] WindUI download failed on both paths")
         return nil
     end
 
-    local fn, cerr = loadstring(body, "cascade")
+    local fn, cerr = loadstring(body, "windui")
     if type(fn) ~= "function" then
-        warn("[ETHERIUM] Cascade did not compile: " .. tostring(cerr))
+        warn("[ETHERIUM] WindUI did not compile: " .. tostring(cerr))
         return nil
     end
 
     local ok, res = pcall(fn)
     if not ok then
-        warn("[ETHERIUM] Cascade errored while running: " .. tostring(res))
+        warn("[ETHERIUM] WindUI errored while running: " .. tostring(res))
         return nil
     end
 
-    if type(res) ~= "table" or type(res.New) ~= "function" then
-        warn("[ETHERIUM] Cascade returned " .. type(res) .. " with no New")
+    if type(res) ~= "table" or type(res.CreateWindow) ~= "function" then
+        warn("[ETHERIUM] WindUI returned " .. type(res) .. " with no CreateWindow")
         return nil
     end
 
     return res
 end
 
-cascade = bootUI()
-if not cascade then
+WindUI = bootUI()
+if not WindUI then
     return
 end
 
-local Symbols = cascade.Symbols
-
-local Themes  = {"Dark", "Light"}
-local Accents = {"Blue", "Purple", "Pink", "Red", "Orange", "Yellow", "Green", "Graphite"}
-local AimParts = {"Head", "HumanoidRootPart", "UpperTorso", "Torso"}
+local AimParts    = {"Head", "HumanoidRootPart", "UpperTorso", "Torso"}
 local HitboxParts = {"HumanoidRootPart", "Head"}
 
-local function indexOf(list, value)
-    for i, v in ipairs(list) do if v == value then return i end end
-    return 1
-end
+local Window
 
-local App, Window
-
-local function notify(title, body, icon, duration)
-    if not App then return end
+local function notify(title, content, icon, duration)
+    if not WindUI then return end
     pcall(function()
-        App:Notification({
-            App = "ETHERIUM",
-            AppIcon = Symbols.sparkles,
+        WindUI:Notify({
             Title = tostring(title),
-            Subtitle = tostring(body),
-            Icon = icon,
-            Duration = duration or 3,
+            Content = tostring(content),
+            Icon = icon or "info",
+            Duration = duration or 4,
         })
     end)
 end
 
 local function buildApp()
-    App = cascade.New({
-        Theme = cascade.Themes[Cfg.theme] or cascade.Themes.Dark,
-        Accent = cascade.Accents[Cfg.accent] or cascade.Accents.Blue,
-        WindowPill = true,
-    })
-
-    Window = App:Window({
+    Window = WindUI:CreateWindow({
         Title = "ETHERIUM",
-        Subtitle = "Universal",
-        Searching = true,
-        Draggable = true,
-        Resizable = true,
-        Dropshadow = true,
-        UIBlur = true,
-        Size = UDim2.fromOffset(880, 640),
+        Author = "universal  |  v" .. VERSION,
+        Folder = "Etherium",
+        Icon = "zap",
+        Size = UDim2.fromOffset(820, 580),
+        Theme = Cfg.theme,
+        NewElements = true,
+        HideSearchBar = false,
+        Topbar = { Height = 44, ButtonsType = "Mac" },
+        OpenButton = {
+            Title = "ETHERIUM",
+            Enabled = true,
+            Draggable = true,
+            CornerRadius = UDim.new(1, 0),
+            StrokeThickness = 2,
+        },
     })
 
-    local function toggleRow(parent, title, subtitle, value, onChange, search)
-        local row = parent:Row({ SearchIndex = search or title })
-        row:Left():TitleStack({ Title = title, Subtitle = subtitle })
-        row:Right():Toggle({
-            Value = value,
-            ValueChanged = function(_, v) onChange(v) end,
-        })
-    end
+    pcall(function()
+        Window:Tag({ Title = "v" .. VERSION, Icon = "tag", Color = Color3.fromHex("#7aa2ff") })
+    end)
 
-    local function sliderRow(parent, title, subtitle, min, max, value, onChange, search)
-        local row = parent:Row({ SearchIndex = search or title })
-        row:Left():TitleStack({ Title = title, Subtitle = subtitle })
-        row:Right():Slider({
-            Minimum = min,
-            Maximum = max,
-            Value = value,
-            ValueChanged = function(_, v) onChange(math.floor(v)) end,
-        })
-    end
-
-    local combat = Window:Section({ Title = "Combat" })
+    local combat = Window:Section({ Title = "Combat", Opened = true })
+    local sys    = Window:Section({ Title = "System", Opened = true })
 
     -- Visuals --------------------------------------------------------------
 
-    local visTab = combat:Tab({ Title = "Visuals", Icon = Symbols.personCropSquare, Selected = true })
+    local visTab = combat:Tab({
+        Title = "Visuals",
+        Desc = "ESP, skeleton, chams",
+        Icon = "eye",
+    })
 
-    local espForm = visTab:PageSection({
-        Title = "ESP",
-        Subtitle = DrawingAPI and "Drawn with the Drawing API, no Instances in the tree"
+    visTab:Section({ Title = "ESP" })
+
+    visTab:Toggle({
+        Title = "Enabled",
+        Desc = DrawingAPI and "Drawn with the Drawing API, no Instances in the tree"
             or "This executor has no Drawing API, overlays cannot run",
-    }):Form()
-
-    toggleRow(espForm, "Enabled", "Boxes, names and health over players", Esp.on, function(v)
-        Esp.on = v
-        if v and not DrawingAPI then
-            Esp.on = false
-            notify("No Drawing API", "This executor cannot draw overlays", Symbols.circle, 5)
-            return
-        end
-        if not v then dropAll() end
-    end, "esp enabled")
-
-    toggleRow(espForm, "Team check", "Skip players on your own team", Esp.teamCheck, function(v)
-        Esp.teamCheck = v
-        dropAll()
-    end, "esp team check")
-
-    toggleRow(espForm, "Box", "Outline around the character, tinted by team", Esp.box,
-        function(v) Esp.box = v end)
-
-    toggleRow(espForm, "Fill", "Tinted panel inside the box", Esp.fill,
-        function(v) Esp.fill = v end)
-
-    toggleRow(espForm, "Health bar", "Vertical bar left of the box", Esp.healthBar,
-        function(v) Esp.healthBar = v end)
-
-    toggleRow(espForm, "Health text", "Exact numbers above the box", Esp.healthText,
-        function(v) Esp.healthText = v end)
-
-    toggleRow(espForm, "Name", "Display name above the box", Esp.name,
-        function(v) Esp.name = v end)
-
-    toggleRow(espForm, "Distance", "Metres below the box", Esp.distance,
-        function(v) Esp.distance = v end)
-
-    toggleRow(espForm, "Held tool", "Weapon or item in their hands", Esp.tool,
-        function(v) Esp.tool = v end)
-
-    toggleRow(espForm, "Tracer", "Line from your screen to each target", Esp.tracer,
-        function(v) Esp.tracer = v end)
-
-    toggleRow(espForm, "Skeleton", "Bones between every Motor6D joint", Esp.skeleton,
-        function(v) Esp.skeleton = v end, "skeleton bones")
-
-    toggleRow(espForm, "Chams", "Highlight through walls", Esp.chams, function(v)
-        Esp.chams = v
-        if not v then
-            for plr in pairs(CHAMS) do dropChams(plr) end
-        end
-    end, "chams highlight")
-
-    toggleRow(espForm, "Visible only", "Hide anyone behind cover", Esp.visibleOnly,
-        function(v) Esp.visibleOnly = v end, "visible only wall")
-
-    sliderRow(espForm, "Range", "Nothing further than this is drawn", 100, 3000,
-        Esp.maxDistance, function(v) Esp.maxDistance = v end, "esp range")
-
-    -- Aim ------------------------------------------------------------------
-
-    local aimTab = combat:Tab({ Title = "Aim", Icon = Symbols.circle })
-
-    local aimForm = aimTab:PageSection({
-        Title = "Aimbot",
-        Subtitle = "Moves your own camera. Whether the shot lands is the game's call.",
-    }):Form()
-
-    toggleRow(aimForm, "Enabled", "Hold the key below to lock on", Aim.on,
-        function(v) Aim.on = v end, "aimbot aim enabled")
-
-    toggleRow(aimForm, "Team check", "Never lock a teammate", Aim.teamCheck,
-        function(v) Aim.teamCheck = v end, "aim team check")
-
-    toggleRow(aimForm, "Line of sight", "Ignore players behind cover", Aim.visibleOnly,
-        function(v) Aim.visibleOnly = v end, "line of sight wall")
-
-    local keyRow = aimForm:Row({ SearchIndex = "aim key bind hold" })
-    keyRow:Left():TitleStack({ Title = "Hold key", Subtitle = "Aim only while this is held" })
-    keyRow:Right():PullDownButton({
-        Label = Aim.key,
-        Options = AimKeys,
-        Value = indexOf(AimKeys, Aim.key),
-        ValueChanged = function(_, i) Aim.key = AimKeys[i] or AimKeys[1] end,
-    })
-
-    local partRow = aimForm:Row({ SearchIndex = "target part bone" })
-    partRow:Left():TitleStack({
-        Title = "Target part",
-        Subtitle = "Head drops faster, root is easier to hit",
-    })
-    partRow:Right():PullDownButton({
-        Label = Aim.part,
-        Options = AimParts,
-        Value = indexOf(AimParts, Aim.part),
-        ValueChanged = function(_, i) Aim.part = AimParts[i] or "Head" end,
-    })
-
-    sliderRow(aimForm, "Field of view", "Radius in pixels around the crosshair", 20, 900,
-        Aim.fov, function(v) Aim.fov = v end, "fov field of view")
-
-    sliderRow(aimForm, "Smoothing", "Higher is slower and harder to spot", 2, 100,
-        math.floor(Aim.smooth * 100), function(v) Aim.smooth = v / 100 end, "smooth smoothing")
-
-    sliderRow(aimForm, "Prediction", "Lead by their velocity, 0 is off", 0, 300,
-        Aim.prediction, function(v) Aim.prediction = v end, "prediction lead")
-
-    -- Hitbox ---------------------------------------------------------------
-
-    local hbTab = combat:Tab({ Title = "Hitbox", Icon = Symbols.squareStack })
-
-    local hbForm = hbTab:PageSection({
-        Title = "Hitbox extender",
-        Subtitle = "Resizes their part on your client. Your raycasts hit the bigger box.",
-    }):Form()
-
-    toggleRow(hbForm, "Enabled", "Every target gets a bigger part", Hitbox.on, function(v)
-        Hitbox.on = v
-        if not v then restoreHitboxes() end
-    end, "hitbox extender")
-
-    toggleRow(hbForm, "Team check", "Skip teammates", Hitbox.teamCheck,
-        function(v) Hitbox.teamCheck = v end, "hitbox team check")
-
-    local hbPartRow = hbForm:Row({ SearchIndex = "hitbox part" })
-    hbPartRow:Left():TitleStack({ Title = "Which part", Subtitle = "Root is the usual choice" })
-    hbPartRow:Right():PullDownButton({
-        Label = Hitbox.part,
-        Options = HitboxParts,
-        Value = indexOf(HitboxParts, Hitbox.part),
-        ValueChanged = function(_, i)
-            restoreHitboxes()
-            Hitbox.part = HitboxParts[i] or "HumanoidRootPart"
+        Value = Esp.on,
+        Callback = function(v)
+            Esp.on = v
+            if v and not DrawingAPI then
+                Esp.on = false
+                notify("No Drawing API", "This executor cannot draw overlays", "alert-circle", 5)
+                return
+            end
+            if not v then dropAll() end
         end,
     })
 
-    sliderRow(hbForm, "Size", "Studs, per side", 2, 20, Hitbox.size,
-        function(v) Hitbox.size = v end, "hitbox size")
-
-    toggleRow(hbForm, "Invisible", "Make the resized part transparent", Hitbox.invisible,
-        function(v) Hitbox.invisible = v end, "hitbox invisible")
-
-    local hbRestore = hbForm:Row()
-    hbRestore:Left():TitleStack({
-        Title = "Restore",
-        Subtitle = "Puts every part back to its original size",
+    visTab:Toggle({
+        Title = "Team check",
+        Desc = "Skip players on your own team",
+        Value = Esp.teamCheck,
+        Callback = function(v)
+            Esp.teamCheck = v
+            dropAll()
+        end,
     })
-    hbRestore:Right():Button({
-        Label = "Restore",
-        State = "Secondary",
-        Pushed = function()
+
+    visTab:Toggle({
+        Title = "Box", Desc = "Outline around the character, tinted by team",
+        Value = Esp.box, Callback = function(v) Esp.box = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Fill", Desc = "Tinted panel inside the box",
+        Value = Esp.fill, Callback = function(v) Esp.fill = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Health bar", Desc = "Vertical bar left of the box",
+        Value = Esp.healthBar, Callback = function(v) Esp.healthBar = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Health text", Desc = "Exact numbers above the box",
+        Value = Esp.healthText, Callback = function(v) Esp.healthText = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Name", Desc = "Display name above the box",
+        Value = Esp.name, Callback = function(v) Esp.name = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Distance", Desc = "Metres below the box",
+        Value = Esp.distance, Callback = function(v) Esp.distance = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Held tool", Desc = "Weapon or item in their hands",
+        Value = Esp.tool, Callback = function(v) Esp.tool = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Tracer", Desc = "Line from your screen to each target",
+        Value = Esp.tracer, Callback = function(v) Esp.tracer = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Skeleton", Desc = "Bones between every Motor6D joint",
+        Value = Esp.skeleton, Callback = function(v) Esp.skeleton = v end,
+    })
+
+    visTab:Toggle({
+        Title = "Chams", Desc = "Highlight through walls",
+        Value = Esp.chams,
+        Callback = function(v)
+            Esp.chams = v
+            if not v then
+                for plr in pairs(CHAMS) do dropChams(plr) end
+            end
+        end,
+    })
+
+    visTab:Toggle({
+        Title = "Visible only", Desc = "Hide anyone behind cover",
+        Value = Esp.visibleOnly, Callback = function(v) Esp.visibleOnly = v end,
+    })
+
+    visTab:Slider({
+        Title = "Range", Desc = "Nothing further than this is drawn",
+        Step = 50,
+        Value = { Min = 100, Max = 3000, Default = Esp.maxDistance },
+        Callback = function(v) Esp.maxDistance = v end,
+    })
+
+    -- Aim ------------------------------------------------------------------
+
+    local aimTab = combat:Tab({
+        Title = "Aim",
+        Desc = "Camera aim with smoothing",
+        Icon = "crosshair",
+    })
+
+    aimTab:Paragraph({
+        Title = "What this aim does",
+        Desc = "Moves only your camera CFrame. It does not emit input and does not model "
+            .. "interpolation or latency: the aim goes to where your client has the target, "
+            .. "not where the server does.",
+    })
+
+    aimTab:Section({ Title = "Behaviour" })
+
+    aimTab:Toggle({
+        Title = "Enabled", Desc = "Hold the key below to lock on",
+        Value = Aim.on, Callback = function(v) Aim.on = v end,
+    })
+
+    aimTab:Toggle({
+        Title = "Team check", Desc = "Never lock a teammate",
+        Value = Aim.teamCheck, Callback = function(v) Aim.teamCheck = v end,
+    })
+
+    aimTab:Toggle({
+        Title = "Line of sight", Desc = "Ignore players behind cover",
+        Value = Aim.visibleOnly, Callback = function(v) Aim.visibleOnly = v end,
+    })
+
+    aimTab:Dropdown({
+        Title = "Hold key", Desc = "Aim only while this is held",
+        Values = AimKeys, Value = Aim.key,
+        Callback = function(choice) Aim.key = choice end,
+    })
+
+    aimTab:Dropdown({
+        Title = "Target part", Desc = "Head drops faster, root is easier to hit",
+        Values = AimParts, Value = Aim.part,
+        Callback = function(choice) Aim.part = choice end,
+    })
+
+    aimTab:Section({ Title = "Tuning" })
+
+    aimTab:Slider({
+        Title = "Field of view", Desc = "Radius in pixels around the crosshair",
+        Step = 10,
+        Value = { Min = 20, Max = 900, Default = Aim.fov },
+        Callback = function(v) Aim.fov = v end,
+    })
+
+    aimTab:Slider({
+        Title = "Smoothing", Desc = "Higher is slower and harder to spot",
+        Step = 1,
+        Value = { Min = 2, Max = 100, Default = math.floor(Aim.smooth * 100) },
+        Callback = function(v) Aim.smooth = v / 100 end,
+    })
+
+    aimTab:Slider({
+        Title = "Prediction", Desc = "Lead by their velocity, 0 is off",
+        Step = 5,
+        Value = { Min = 0, Max = 300, Default = Aim.prediction },
+        Callback = function(v) Aim.prediction = v end,
+    })
+
+    -- Hitbox ---------------------------------------------------------------
+
+    local hbTab = combat:Tab({
+        Title = "Hitbox",
+        Desc = "Resizes their part on your client",
+        Icon = "box",
+    })
+
+    hbTab:Paragraph({
+        Title = "What this does",
+        Desc = "Sets the target's part size on your client. Your raycasts hit the bigger box. "
+            .. "The server accepts it only if it trusts your hit report; places that re-validate "
+            .. "will ignore it.",
+    })
+
+    hbTab:Toggle({
+        Title = "Enabled", Desc = "Every target gets a bigger part",
+        Value = Hitbox.on,
+        Callback = function(v)
+            Hitbox.on = v
+            if not v then restoreHitboxes() end
+        end,
+    })
+
+    hbTab:Toggle({
+        Title = "Team check", Desc = "Skip teammates",
+        Value = Hitbox.teamCheck, Callback = function(v) Hitbox.teamCheck = v end,
+    })
+
+    hbTab:Dropdown({
+        Title = "Which part", Desc = "Root is the usual choice",
+        Values = HitboxParts, Value = Hitbox.part,
+        Callback = function(choice)
             restoreHitboxes()
-            notify("Restored", "Every hitbox is back to original size", Symbols.checkmarkSeal, 3)
+            Hitbox.part = choice
+        end,
+    })
+
+    hbTab:Slider({
+        Title = "Size", Desc = "Studs, per side",
+        Step = 1,
+        Value = { Min = 2, Max = 20, Default = Hitbox.size },
+        Callback = function(v) Hitbox.size = v end,
+    })
+
+    hbTab:Toggle({
+        Title = "Invisible", Desc = "Make the resized part transparent",
+        Value = Hitbox.invisible, Callback = function(v) Hitbox.invisible = v end,
+    })
+
+    hbTab:Button({
+        Title = "Restore hitboxes", Icon = "rotate-ccw",
+        Callback = function()
+            restoreHitboxes()
+            notify("Restored", "Every hitbox is back to original size", "check", 3)
         end,
     })
 
     -- Settings -------------------------------------------------------------
 
-    local sys = Window:Section({ Title = "System" })
-    local setTab = sys:Tab({ Title = "Settings", Icon = Symbols.gearshape })
+    local setTab = sys:Tab({
+        Title = "Settings",
+        Desc = "Theme and cleanup",
+        Icon = "settings",
+    })
 
-    local lookForm = setTab:PageSection({ Title = "Appearance" }):Form()
-
-    local themeRow = lookForm:Row({ SearchIndex = "theme dark light" })
-    themeRow:Left():TitleStack({ Title = "Theme", Subtitle = "Applies immediately" })
-    themeRow:Right():PullDownButton({
-        Label = Cfg.theme,
-        Options = Themes,
-        Value = indexOf(Themes, Cfg.theme),
-        ValueChanged = function(_, i)
-            Cfg.theme = Themes[i] or "Dark"
-            App.Theme = cascade.Themes[Cfg.theme]
+    setTab:Dropdown({
+        Title = "Theme", Desc = "WindUI themes",
+        Values = {"Dark", "Light", "Blue", "Green", "Red", "Purple", "Pink", "Orange", "Gray"},
+        Value = Cfg.theme,
+        Callback = function(choice)
+            Cfg.theme = choice
+            pcall(function() WindUI:SetTheme(choice) end)
             saveSettings()
         end,
     })
 
-    local accentRow = lookForm:Row({ SearchIndex = "accent colour glass" })
-    accentRow:Left():TitleStack({ Title = "Accent", Subtitle = "Tints the glass and every switch" })
-    accentRow:Right():PullDownButton({
-        Label = Cfg.accent,
-        Options = Accents,
-        Value = indexOf(Accents, Cfg.accent),
-        ValueChanged = function(_, i)
-            Cfg.accent = Accents[i] or "Blue"
-            App.Accent = cascade.Accents[Cfg.accent]
-            saveSettings()
-        end,
-    })
-
-    local glassRow = lookForm:Row({ SearchIndex = "blur glass transparency" })
-    glassRow:Left():TitleStack({
-        Title = "Blur",
-        Subtitle = "Frosted glass behind the sidebar. Costs a little performance.",
-    })
-    glassRow:Right():Toggle({
-        Value = true,
-        ValueChanged = function(_, v) pcall(function() Window.UIBlur = v end) end,
-    })
-
-    local sessionForm = setTab:PageSection({ Title = "Session" }):Form()
-
-    toggleRow(sessionForm, "Right Shift", "Shows and hides this window", Cfg.hotkey, function(v)
-        Cfg.hotkey = v
-        saveSettings()
-    end, "hotkey right shift")
-
-    local cleanRow = sessionForm:Row()
-    cleanRow:Left():TitleStack({
-        Title = "Clean up",
-        Subtitle = "Restores hitboxes and removes every overlay",
-    })
-    cleanRow:Right():Button({
-        Label = "Clean",
-        State = "Secondary",
-        Pushed = function()
+    setTab:Button({
+        Title = "Clean everything", Icon = "trash-2",
+        Callback = function()
             Esp.on, Aim.on, Hitbox.on = false, false, false
             restoreHitboxes()
             dropAll()
-            notify("Clean", "Overlays gone, hitboxes restored", Symbols.checkmarkSeal, 3)
+            notify("Clean", "Overlays gone, hitboxes restored", "check", 3)
         end,
     })
 
-    local unloadRow = sessionForm:Row()
-    unloadRow:Left():TitleStack({ Title = "Unload", Subtitle = "Stops every loop and removes the window" })
-    unloadRow:Right():Button({
-        Label = "Unload",
-        State = "Destructive",
-        Pushed = function()
+    setTab:Button({
+        Title = "Unload", Icon = "power",
+        Callback = function()
             if type(_G.__ETHERIUM_UNI) == "table" then _G.__ETHERIUM_UNI.stop() end
         end,
     })
@@ -1059,17 +1070,6 @@ local function tick()
     if Hitbox.on then pcall(applyHitboxes) end
 end
 
-local hotkeyWasDown = false
-
-local function hotkey()
-    if not Cfg.hotkey or not App then return end
-    local ok, down = pcall(function() return UIS:IsKeyDown(Enum.KeyCode.RightShift) end)
-    if ok and down and not hotkeyWasDown then
-        pcall(function() App.Enabled = not App.Enabled end)
-    end
-    hotkeyWasDown = ok and down == true
-end
-
 local function watchPlayers()
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
@@ -1090,7 +1090,6 @@ end
 buildApp()
 pcall(watchPlayers)
 
-bind(RunService, "Heartbeat", hotkey)
 bind(RunService, "RenderStepped", frame)
 bind(RunService, "Stepped", tick)
 
@@ -1101,8 +1100,8 @@ local function stop()
     pcall(dropAll)
     pcall(restoreHitboxes)
     if FovRing then pcall(function() FovRing:Remove() end) FovRing = nil end
-    pcall(function() if App then App:Destroy() end end)
-    App, Window = nil, nil
+    pcall(function() if Window and Window.Destroy then Window:Destroy() end end)
+    Window = nil
     log("unloaded")
 end
 
@@ -1112,9 +1111,9 @@ _G.__ETHERIUM_UNI = {
     esp = Esp,
     aim = Aim,
     hitbox = Hitbox,
-    ui = cascade,
+    ui = WindUI,
 }
 
-notify("Ready", "Right Shift toggles the window. " .. #Players:GetPlayers() .. " players online.",
-       Symbols.checkmarkSeal, 5)
+notify("Ready", #Players:GetPlayers() .. " players online. Use the ETHERIUM pill to open.",
+       "check", 5)
 log("ready - " .. VERSION)
